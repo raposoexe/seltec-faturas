@@ -185,10 +185,13 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .lin-cab{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .seg{display:inline-flex;border:1px solid var(--borda);border-radius:10px;overflow:hidden}.seg button{font:inherit;font-size:13px;border:0;background:var(--card);color:var(--txt);padding:7px 12px;cursor:pointer;min-height:36px}.seg button.on{background:var(--verde);color:#fff}
 .mapa-box{position:relative;margin-top:10px}
-.mapa{width:100%;height:clamp(300px,52vw,520px);background:#eaf4fb;border-radius:12px;display:block}
-@media (prefers-color-scheme:dark){.mapa{background:#14202b}}
-.mapa .ufs path{fill:#dde5ec;stroke:#fff;stroke-width:.4;vector-effect:non-scaling-stroke}.mapa .ufs path.mg{fill:#ffe1bf}
-.mapa .munis{transition:opacity .4s}.mapa .munis path{fill:none;stroke:#d9a978;stroke-width:.6;vector-effect:non-scaling-stroke}
+.mapa{width:100%;height:clamp(300px,52vw,520px);background:#e4f1f7;border-radius:12px;display:block}
+@media (prefers-color-scheme:dark){.mapa{background:#14202b}.mapa .ufs path{fill:#2c4422;stroke:#1d2b17}.mapa .ufs path.mg{fill:#3f6a2c}.mapa .cid{fill:#eaf5df;stroke:#14202b}}
+.mapa .ufs path{fill:#dcebd0;stroke:#fff;stroke-width:.5;vector-effect:non-scaling-stroke}.mapa .ufs path.mg{fill:#b9dc94}
+.mapa .munis{transition:opacity .4s}.mapa .munis path{fill:none;stroke:#7fb058;stroke-width:.6;vector-effect:non-scaling-stroke}
+.mapa .cid{fill:#24461a;font-weight:700;paint-order:stroke;stroke:#fff;stroke-linejoin:round;pointer-events:none;font-family:inherit}
+.mapa-sol{position:absolute;left:8px;top:8px;width:64px;height:64px;pointer-events:none;z-index:1}.mapa-raios{animation:girar 30s linear infinite}
+@media (prefers-reduced-motion:reduce){.mapa-raios{animation:none}}
 .mapa .pt,.mapa .clu{cursor:pointer}.mapa .pt circle{fill:var(--laranja);stroke:#fff}.mapa .pt text,.mapa .clu text,.mapa .usi text{fill:#fff;font-weight:700;pointer-events:none;font-family:inherit}
 .mapa .pt.sel circle{fill:#5a7a00;animation:pulsar 1.2s ease-in-out infinite}@keyframes pulsar{50%{opacity:.6}}
 .mapa .clu circle{fill:var(--laranja);opacity:.9;stroke:#fff;stroke-width:.6}.mapa .usi circle{fill:#f5b800}
@@ -794,7 +797,7 @@ function telaEnergia(v){
   ${semDados ? `<div class="vazio">Ainda não há contas da Cemig lidas para ${MESES_PT[mes-1]} de ${ano}. Elas aparecem aqui quando a rotina diária ler as contas no Drive (ou quando você gerar as faturas em Nova fatura).</div>` : `
   <section class="card"><div class="lin-cab"><h2>Mapa dos clientes <span class="n">${E.clientes.length}</span></h2>
     <div class="seg" id="eVistas">${[['brasil','Brasil'],['mg','Minas'],['regiao','Região']].map(([k,t])=>`<button data-vista="${k}" class="${(S.energiaVista||'regiao')===k?'on':''}">${t}</button>`).join('')}</div></div>
-    <div class="mapa-box"><svg id="eMapa" class="mapa" viewBox="${VISTAS.brasil.join(' ')}" role="img" aria-label="Mapa com os clientes que receberam energia">
+    <div class="mapa-box"><svg class="mapa-sol" viewBox="-40 -40 80 80" aria-hidden="true"><circle r="34" fill="#ffe27a" opacity=".35"/><g class="mapa-raios" stroke="#f5b800" stroke-width="3.5" stroke-linecap="round">${Array.from({length:12},(_,i)=>`<line y1="-21" y2="-31" transform="rotate(${i*30})"/>`).join('')}</g><circle r="16" fill="#ffcf33"/><circle r="12" fill="#ffe27a"/></svg><svg id="eMapa" class="mapa" viewBox="${VISTAS.brasil.join(' ')}" role="img" aria-label="Mapa com os clientes que receberam energia">
       <g class="ufs">${Object.entries(GEO.ufs).map(([uf,d])=>`<path d="${d}" class="${uf==='MG'?'mg':''}"><title>${uf}</title></path>`).join('')}</g>
       <g class="munis">${Object.entries(GEO.regiao).map(([n,d])=>`<path d="${d}"><title>${esc(n)}</title></path>`).join('')}</g>
       <g id="eFios"></g><g id="ePts"></g></svg>
@@ -862,11 +865,14 @@ function montarMapa(E){
     } else {
       for (const g of Object.values(grupos)){ const [cx, cy] = projGeo(g[0].pos.lon, g[0].pos.lat);
         g.forEach((x, i) => { const ang = i * 2.39996, rad = g.length === 1 ? 0 : (14 + 9 * Math.sqrt(i)) * u;
-          x.xy = [cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad]; }); }
+          x.xy = [cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad]; });
+        // nome da cidade em cima do grupo (só cidades com cliente)
+        if (!g[0].pos.exata){ const topo = g.length === 1 ? 0 : (14 + 9 * Math.sqrt(g.length - 1)); g.rotulo = `<text class="cid" x="${cx}" y="${cy - (topo + 15) * u}" font-size="${11.5*u}" text-anchor="middle" style="stroke-width:${3.2*u}">${esc(g[0].pos.cidade)}</text>`; } }
       if (usinaPos){
         comPos.forEach(x => { htmlFios += `<path class="fio-e" d="M${usinaPos[0]},${usinaPos[1]} Q${(usinaPos[0]+x.xy[0])/2},${Math.min(usinaPos[1],x.xy[1]) - 18*u} ${x.xy[0]},${x.xy[1]}" style="stroke-width:${1.6*u};stroke-dasharray:${4*u} ${9*u};animation-duration:${2 + (x.n%5)*.3}s"/>`; });
         htmlPts += `<g class="usi"><circle cx="${usinaPos[0]}" cy="${usinaPos[1]}" r="${13*u}"/><text x="${usinaPos[0]}" y="${usinaPos[1] + 4.5*u}" font-size="${13*u}" text-anchor="middle">☀</text><title>Usinas (Ataléia)</title></g>`;
       }
+      htmlPts += Object.values(grupos).map(g => g.rotulo || '').join('');
       comPos.forEach(x => { htmlPts += `<g class="pt${S.energiaSel===x.n?' sel':''}" data-n="${x.n}"><circle cx="${x.xy[0]}" cy="${x.xy[1]}" r="${10*u}" style="stroke-width:${2*u}"/><text x="${x.xy[0]}" y="${x.xy[1] + 3.8*u}" font-size="${10.5*u}" text-anchor="middle">${x.n}</text><title>${x.n}. ${esc(x.c.nome)}</title></g>`; });
     }
     fios.innerHTML = htmlFios; pts.innerHTML = htmlPts;
