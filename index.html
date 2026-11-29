@@ -697,7 +697,7 @@ function energiaDoMes(comp){
   const usinas = [], clientes = [];
   for (const f of fs){
     const c = S.clientes[f.clienteId]; if (!c) continue;
-    if (c.usina) usinas.push({ c, f, injetado: f.cemig.kwhInjetado ?? f.kwhInjetado ?? null, saldo: f.cemig.saldoGeracao ?? null });
+    if (c.usina) usinas.push({ c, f, injetado: f.cemig.kwhInjetado ?? f.kwhInjetado ?? S.energia?.[comp]?.injetado?.[c.id] ?? null, saldo: f.cemig.saldoGeracao ?? null });
     else if ((f.cemig.kwhCompensado||0) > 0) clientes.push({ c, f, kwh: f.cemig.kwhCompensado, gd1: f.cemig.kwhGD1||0, gd2: f.cemig.kwhGD2||0,
       consumo: f.cemig.consumo ?? null, saldo: f.cemig.saldoGeracao ?? null, pos: posCliente(c) });
   }
