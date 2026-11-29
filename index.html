@@ -450,6 +450,8 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
     valorAPagar = p.semCobranca ? 0 : Math.max(0, r2(excR * (1 - descExc) - jaCobrado));
     if (p.formulaCobranca && !p.semCobranca) valorAPagar = Math.max(0, r2(avaliarFormula(p.formulaCobranca, {...varsF, limite, utilizado, usoMedida, excedente, saldoAcum})) - jaCobrado);
   }
+  // permuta com abatimento de compras: sem as notinhas do mês não existe valor a cobrar ainda
+  if (p.abatimentoCompras && !(Number(ajuste.compras) > 0)) valorAPagar = 0;
   const valorAntesExtra = valorAPagar;
   if (ajuste.descontoCobranca) valorAPagar = r2(valorAPagar * (1 - ajuste.descontoCobranca/100));
   if (ajuste.outrosDescontos) valorAPagar = Math.max(0, r2(valorAPagar - ajuste.outrosDescontos));
@@ -1350,7 +1352,7 @@ function historicoBusca(todas, de, ate){
     <p class="small">${clientes.length} cliente${clientes.length!==1?'s':''} · ${fs.length} conta${fs.length!==1?'s':''} · faturas Seltec ${brl(totSel)} · contas Cemig ${brl(totCem)}</p>
     ${meses.map(m => { const doMes = fs.filter(f=>f.competencia===m);
       return `<div class="hist-mes"><h4>${compLabel(m)}</h4>${doMes.map(f => { const c = S.clientes[f.clienteId]||{};
-        return `<div class="venc-item"><span class="quem"><b>${esc(c.nome)}</b><small>Seltec: ${f.calc?.tipo==='so_cemig'?'sem cobrança':`${brl(f.calc?.valorAPagar)} · ${STATUS[estaVencida(f)?'vencida':f.status]?.[0]||f.status} · vence ${isoParaBR(f.vencimento)}`}<br>Cemig: ${brl(f.cemig?.total)} · vence ${isoParaBR(f.cemig?.vencimento)} · paga por ${esc(quemPagaCemig(f))}${cemigPaga(f)?' · paga':cemigAtrasada(f)?' · <b class="neg">atrasada</b>':f.situacaoCemig&&SIT_CEMIG[f.situacaoCemig]?' · '+SIT_CEMIG[f.situacaoCemig]:''}${f.pdfLink?` · <a href="${esc(f.pdfLink)}" target="_blank" rel="noopener">PDF</a>`:''}</small></span>
+        return `<div class="venc-item"><span class="quem"><b>${esc(c.nome)}</b><small>Seltec: ${f.calc?.faltaCompras?'aguardando as notinhas do mês (Lançar compras)':f.calc?.tipo==='so_cemig'?'sem cobrança':`${brl(f.calc?.valorAPagar)} · ${STATUS[estaVencida(f)?'vencida':f.status]?.[0]||f.status} · vence ${isoParaBR(f.vencimento)}`}<br>Cemig: ${brl(f.cemig?.total)} · vence ${isoParaBR(f.cemig?.vencimento)} · paga por ${esc(quemPagaCemig(f))}${cemigPaga(f)?' · paga':cemigAtrasada(f)?' · <b class="neg">atrasada</b>':f.situacaoCemig&&SIT_CEMIG[f.situacaoCemig]?' · '+SIT_CEMIG[f.situacaoCemig]:''}${f.pdfLink?` · <a href="${esc(f.pdfLink)}" target="_blank" rel="noopener">PDF</a>`:''}</small></span>
           <span class="col-bot">${botaoRec(f)}${f.cemig?.total>0?botaoCem(f):''}</span></div>`; }).join('')}</div>`; }).join('') || '<p class="muted">Nada encontrado no período.</p>'}
   </section>`;
 }
@@ -1624,7 +1626,7 @@ function telaFaturas(v){
   ${fs.length ? fs.map(f => { const cli = S.clientes[f.clienteId]||{}; const c = f.calc||{}; return `
     <div class="card fat">
       <div class="lin"><div><b>${esc(cli.nome||'Cliente removido')}</b><small>${compLabel(f.competencia)} · ${c.tipo==='permuta'?'Permuta':c.tipo==='so_cemig'?'Só conta Cemig':'Venda'}${f.origem==='rotina'?' · automática':''}${c.tipo==='so_cemig'?'':` · vence ${isoParaBR(f.vencimento)}`}</small></div>
-      <div class="val">${brl(c.valorAPagar)}${chip(estaVencida(f)?'vencida':f.status)}</div></div>
+      <div class="val">${c.faltaCompras?'<small>aguardando notinhas</small>':brl(c.valorAPagar)}${c.faltaCompras?'':chip(estaVencida(f)?'vencida':f.status)}</div></div>
       ${(f.descontosAplicados||[]).length && (f.ajuste?.desconto!=null || f.ajuste?.outrosDescontos || f.ajuste?.descontoCobranca || f.ajuste?.contaInteira!=null || f.ajuste?.compras) ? `<div class="mini desc-extra">${ic('check')} ${esc(f.descontosAplicados[f.descontosAplicados.length-1].descricao)}</div>`:''}
       ${c.faltaCompras ? `<div class="mini neg">${ic('alerta')} Falta lançar as compras do mês (notinhas). Toque em "Lançar compras".</div>` : ''}
       ${f.conferenciaGrok ? `<div class="mini ${f.conferenciaGrok.confere?'desc-extra':'neg'}">${ic(f.conferenciaGrok.confere?'checkc':'alerta')} ${f.conferenciaGrok.confere?'Confere com a fatura do Grok':`Fatura do Grok: ${brl(f.conferenciaGrok.valorGrok)}${f.conferenciaGrok.descontoGrok!=null?` (${fmtN(f.conferenciaGrok.descontoGrok,0)}%)`:''}, diferença de ${brl(f.conferenciaGrok.diferenca)}`}</div>`:''}
