@@ -301,7 +301,7 @@ const VARS_FORMULA = {
   kwh:'kWh compensados no mês', consumo:'consumo do mês (kWh)', tarifa:'tarifa cheia da Cemig (R$/kWh)',
   tarifaDesc:'tarifa com o desconto do cliente', desconto:'desconto do cliente (0,30 = 30%)', taxas:'taxas da conta Cemig (R$)',
   contaCemig:'valor total da conta Cemig (R$)', limite:'limite mensal da permuta', gd1:'kWh compensados GD I', gd2:'kWh compensados GD II',
-  utilizado:'uso calculado do mês (só na fórmula de cobrança)', excedente:'excedente calculado (só na fórmula de cobrança)'
+  compras:'compras/abatimentos do mês lançados na fatura (R$)', utilizado:'uso calculado do mês (só na fórmula de cobrança)', excedente:'excedente calculado (só na fórmula de cobrança)'
 };
 function avaliarFormula(expr, vars){
   const s = String(expr||'').replace(/,(?=\d)/g,'.'); let i = 0;
@@ -355,7 +355,7 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
   const taxas = p.incluirTaxas === false ? 0 : (ajuste.taxas ?? cemig.taxas ?? 0);
   const contaCemig = p.incluirContaCemig ? (cemig.total || 0) : 0;
   const varsF = { kwh, consumo: ajuste.consumo ?? cemig.consumo ?? kwh, tarifa, tarifaDesc: Math.round(tarifa*(1-desc)*1e9)/1e9, desconto: desc,
-    taxas: ajuste.taxas ?? cemig.taxas ?? 0, contaCemig: cemig.total || 0, limite: Number(p.limite)||0, gd1: cemig.kwhGD1||0, gd2: cemig.kwhGD2||0 };
+    taxas: ajuste.taxas ?? cemig.taxas ?? 0, contaCemig: cemig.total || 0, limite: Number(p.limite)||0, gd1: cemig.kwhGD1||0, gd2: cemig.kwhGD2||0, compras: Number(ajuste.compras)||0 };
   let utilizado = r2(valorEnergia + taxas + contaCemig);
   if (p.formulaUso && p.base !== 'kwh') utilizado = r2(avaliarFormula(p.formulaUso, varsF));
   const limiteTotal = Number(p.limite) || 0;
@@ -409,6 +409,7 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
   return { tipo:'permuta', valorAntesExtra, outros: ajuste.outrosDescontos || 0, descontoCobranca: ajuste.descontoCobranca || 0, base: p.base || 'reais', apuracao: p.apuracao || 'mensal', valoracao: p.valoracao || 'cheia',
            tarifa, tarifaUsada, kwh, valorEnergia, taxas, contaCemig, utilizado, limite: limiteMedida, usoMedida,
            saldoMes, saldoAcum, ciclo, excedente, grupo: p.grupo || '', usadoGrupo, regraPropria: !!(p.formulaUso || p.formulaCobranca), limiteTotal, semCobranca: !!p.semCobranca, descontoExcedente: Number(p.descontoExcedente)||0,
+           compras: Number(ajuste.compras)||0, usaCompras: !!p.abatimentoCompras, faltaCompras: !!p.abatimentoCompras && !(Number(ajuste.compras) > 0),
            valorAPagar, total: valorAPagar, pagaria, economia: r2(pagaria - valorAPagar), desconto: cli.desconto ?? 30 };
 }
 
@@ -518,6 +519,7 @@ async function gerarPdfFatura({cfg, cli, fatura, historico, cemigBytes, logoByte
     ...(c.descontoExcedente && !c.semCobranca ? [[`Desconto sobre o excedente (${c.descontoExcedente}%)`, '', '', '- ' + brl(r2(c.excedente*c.descontoExcedente/100))]] : []),
     ...(c.descontoCobranca ? [[`Desconto extra (${fmtN(c.descontoCobranca,2)}%)`, '', '', '- ' + brl(r2(c.valorAntesExtra*c.descontoCobranca/100))]] : []),
     ...(c.outros ? [['Outros descontos', '', '', '- ' + brl(c.outros)]] : []),
+    ...(c.compras ? [['Compras / abatimentos do mês', '', '', '- ' + brl(c.compras)]] : []),
     ...(c.ciclo ? [[`Crédito da permuta no ciclo ${c.ciclo.de} a ${c.ciclo.ate}`, '', '', c.base==='kwh'? fmtN(c.ciclo.creditoCiclo)+' kWh' : brl(c.ciclo.creditoCiclo)],
       ['Total usado no ciclo até este mês', '', '', c.base==='kwh'? fmtN(c.ciclo.usadoCiclo)+' kWh' : brl(c.ciclo.usadoCiclo)],
       ...(c.ciclo.jaCobrado ? [['Já cobrado em faturas anteriores do ciclo', '', '', '- '+brl(c.ciclo.jaCobrado)]] : [])] : []),
@@ -1328,14 +1330,15 @@ function telaFaturas(v){
     <div class="card fat">
       <div class="lin"><div><b>${esc(cli.nome||'Cliente removido')}</b><small>${compLabel(f.competencia)} · ${c.tipo==='permuta'?'Permuta':c.tipo==='so_cemig'?'Só conta Cemig':'Venda'}${f.origem==='rotina'?' · automática':''}${c.tipo==='so_cemig'?'':` · vence ${isoParaBR(f.vencimento)}`}</small></div>
       <div class="val">${brl(c.valorAPagar)}${chip(estaVencida(f)?'vencida':f.status)}</div></div>
-      ${(f.descontosAplicados||[]).length && (f.ajuste?.desconto!=null || f.ajuste?.outrosDescontos || f.ajuste?.descontoCobranca || f.ajuste?.contaInteira!=null) ? `<div class="mini desc-extra">${ic('check')} ${esc(f.descontosAplicados[f.descontosAplicados.length-1].descricao)}</div>`:''}
+      ${(f.descontosAplicados||[]).length && (f.ajuste?.desconto!=null || f.ajuste?.outrosDescontos || f.ajuste?.descontoCobranca || f.ajuste?.contaInteira!=null || f.ajuste?.compras) ? `<div class="mini desc-extra">${ic('check')} ${esc(f.descontosAplicados[f.descontosAplicados.length-1].descricao)}</div>`:''}
+      ${c.faltaCompras ? `<div class="mini neg">${ic('alerta')} Falta lançar as compras do mês (notinhas). Toque em "Lançar compras".</div>` : ''}
       ${f.conferenciaGrok ? `<div class="mini ${f.conferenciaGrok.confere?'desc-extra':'neg'}">${ic(f.conferenciaGrok.confere?'checkc':'alerta')} ${f.conferenciaGrok.confere?'Confere com a fatura do Grok':`Fatura do Grok: ${brl(f.conferenciaGrok.valorGrok)}${f.conferenciaGrok.descontoGrok!=null?` (${fmtN(f.conferenciaGrok.descontoGrok,0)}%)`:''}, diferença de ${brl(f.conferenciaGrok.diferenca)}`}</div>`:''}
       <div class="mini">${fmtN(c.kwh)} kWh compensados · conta Cemig ${brl(f.cemig?.total)} (vence ${isoParaBR(f.cemig?.vencimento)}, paga por ${esc(quemPagaCemig(f))}) ${c.tipo==='venda'?`· economia do cliente ${brl(c.economia)}`:c.tipo==='permuta'?`· utilizado ${brl(c.utilizado)} de ${c.base==='kwh'?fmtN(c.limite)+' kWh':brl(c.limite)}`:''}</div>
       <div class="acoes">
         <button class="btn" data-pdf="${f.id}">${ic('baixar')} ${c.tipo==='so_cemig'?'Conta Cemig':'Baixar PDF'}</button>${c.tipo==='so_cemig'?'':linkWhats(f)}
         ${botaoRec(f)}${f.cemig?.total>0?botaoCem(f):''}
         ${c.tipo==='so_cemig' ? '' : `<select data-st="${f.id}">${['gerada','enviada','paga','cancelada'].map(k=>`<option value="${k}" ${k===f.status?'selected':''}>${STATUS[k][0]}</option>`).join('')}</select>`}
-        ${c.tipo!=='so_cemig'?`<button class="btn sec" data-desc="${f.id}">Desconto</button>`:''}
+        ${c.tipo!=='so_cemig'?`<button class="btn sec" data-desc="${f.id}">${c.tipo==='permuta'?(c.usaCompras?'Lançar compras':'Ajustes'):'Desconto'}</button>`:''}
         <button class="btn sec" data-det="${f.id}">Detalhes</button>
       </div></div>`; }).join('') : '<div class="vazio">Nenhuma fatura ainda. Gere a primeira em <a href="#nova">Nova fatura</a>.</div>'}`;
   $('#fComp').onchange = e => { S.compF = e.target.value; render(); };
@@ -1365,7 +1368,7 @@ function detalheFatura(f){
     <h4>Mensagem do WhatsApp</h4><textarea readonly rows="7">${esc(textoWhats(f))}</textarea>
     <div class="acoes"><button class="btn sec" id="cpMsg">Copiar mensagem</button>${f.pix?'<button class="btn sec" id="cpPix">Copiar Pix</button>':''}
     ${(f.driveCemigId||f.driveSeltecId) && S.mcp ? `<button class="btn sec" id="arqDrive">${f.driveArquivadoEm?'Arquivar no Drive de novo':'Arquivar no Drive agora'}</button>`:''}
-    ${f.calc?.tipo!=='so_cemig'?'<button class="btn sec" id="descExtra">Desconto extra</button>':''}
+    ${f.calc?.tipo!=='so_cemig'?`<button class="btn sec" id="descExtra">${f.calc?.tipo==='permuta'?'Ajustes / compras':'Desconto extra'}</button>`:''}
     <button class="btn sec" id="regerar">Refazer PDF</button><button class="btn perigo" id="exFat">Excluir</button><button class="btn" id="fechar">Fechar</button></div>`);
   $('#fechar').onclick = fecharModal;
   $('#cpMsg').onclick = () => navigator.clipboard.writeText(textoWhats(f)).then(()=>toast('Mensagem copiada'), ()=>toast('Não consegui copiar','erro'));
@@ -1384,7 +1387,7 @@ function aplicarDesconto(f){
   const ehVenda = f.calc.tipo === 'venda';
   const aj = f.ajuste || {};
   const padrao = cli.desconto ?? 30;
-  abrirModal(`<h3 class="tit-ic">${ic('faturas')} Desconto extra · ${esc(cli.nome)}</h3>
+  abrirModal(`<h3 class="tit-ic">${ic('faturas')} ${ehVenda?'Desconto extra':'Ajustes da fatura'} · ${esc(cli.nome)}</h3>
     <p class="muted small">${compLabel(f.competencia)} · valor atual ${brl(f.calc.valorAPagar)}${ehVenda?` · ${fmtN(f.calc.desconto,2)}% na tarifa`:''}</p>
     ${f.status==='enviada'?'<div class="alerta">Esta fatura já foi enviada. Depois de aplicar, mande o PDF novo para o cliente.</div>':''}
     ${f.status==='paga'?'<div class="alerta">Esta fatura já está marcada como paga.</div>':''}
@@ -1392,6 +1395,9 @@ function aplicarDesconto(f){
     <div class="campos">
       <label class="campo">${ehVenda?`Desconto na tarifa (%) <small>(padrão do cliente: ${fmtN(padrao,0)}%)</small>`:'Desconto sobre o valor a cobrar (%)'}<input id="dPct" inputmode="decimal" value="${ehVenda?fmtN(aj.desconto ?? f.calc.desconto,2):fmtN(aj.descontoCobranca||0,2)}"></label>
       <label class="campo">Desconto em reais (R$)<input id="dRs" inputmode="decimal" value="${fmtN(aj.outrosDescontos||0,2)}"></label>
+      ${!ehVenda?`<label class="campo">${cli.permuta?.abatimentoCompras?'<b>Compras do mês (notinhas) (R$)</b>':'Compras / abatimentos do mês (R$)'}<input id="dCompras" inputmode="decimal" value="${aj.compras?fmtN(aj.compras,2):''}"></label>
+      <label class="campo">kWh considerados <small>(conta: ${fmtN(f.cemig?.kwhCompensado||0)})</small><input id="dKwh" inputmode="decimal" value="${aj.kwhCompensado!=null?fmtN(aj.kwhCompensado,0):''}" placeholder="${fmtN(f.cemig?.kwhCompensado||0)}"></label>
+      <label class="campo">Tarifa usada (R$/kWh) <small>(conta: ${fmtN(f.cemig?.tarifa||0,7)})</small><input id="dTar" inputmode="decimal" value="${aj.tarifa!=null?String(aj.tarifa).replace('.',','):''}" placeholder="${fmtN(f.cemig?.tarifa||0,7)}"></label>`:''}
       ${ehVenda?`<label class="check larg"><input type="checkbox" id="dInteira" ${(aj.contaInteira ?? cli.repassarContaInteira)?'checked':''}> Cobrar a conta Cemig inteira em "Fatura Cemig" (${brl(f.cemig?.total)}), em vez de só as taxas (${brl(f.cemig?.taxas)})</label>`:''}
       <label class="campo larg">Motivo (fica registrado)<input id="dMot" placeholder="Ex.: combinado com o Jomar"></label>
     </div>
@@ -1402,23 +1408,29 @@ function aplicarDesconto(f){
     const n = {...aj}; const p = num($('#dPct').value), r = num($('#dRs').value) || 0;
     if (ehVenda){ if (p == null || p === padrao) delete n.desconto; else n.desconto = p;
       const ci = $('#dInteira').checked; if (ci === !!cli.repassarContaInteira) delete n.contaInteira; else n.contaInteira = ci; delete n.taxas; }
-    else { if (p) n.descontoCobranca = p; else delete n.descontoCobranca; }
+    else { if (p) n.descontoCobranca = p; else delete n.descontoCobranca;
+      const co = num($('#dCompras').value), kw = num($('#dKwh').value), ta = num($('#dTar').value);
+      if (co) n.compras = co; else delete n.compras;
+      if (kw != null && kw !== '' && kw !== (f.cemig?.kwhCompensado||0)) n.kwhCompensado = kw; else delete n.kwhCompensado;
+      if (ta && ta !== f.cemig?.tarifa) n.tarifa = ta; else delete n.tarifa; }
     if (r) n.outrosDescontos = r; else delete n.outrosDescontos;
     return n;
   };
   const descricao = n => [ehVenda && n.desconto!=null ? `${fmtN(n.desconto,2)}% na tarifa` : '', !ehVenda && n.descontoCobranca ? `${fmtN(n.descontoCobranca,2)}% sobre o valor` : '',
-    n.outrosDescontos ? `${brl(n.outrosDescontos)} em outros descontos` : '', n.contaInteira===true ? 'conta Cemig inteira' : n.contaInteira===false ? 'só taxas da Cemig' : ''].filter(Boolean).join(' + ') || 'Desconto normal';
+    n.outrosDescontos ? `${brl(n.outrosDescontos)} em outros descontos` : '', n.compras ? `${brl(n.compras)} de compras do mês` : '', n.kwhCompensado!=null ? `${fmtN(n.kwhCompensado)} kWh` : '', n.tarifa ? `tarifa ${String(n.tarifa).replace('.',',')}` : '', n.contaInteira===true ? 'conta Cemig inteira' : n.contaInteira===false ? 'só taxas da Cemig' : ''].filter(Boolean).join(' + ') || 'Desconto normal';
   const prev = () => {
     let c2; try { c2 = calcFatura(cli, f.cemig, novoAjuste(), f.competencia); } catch(e){ $('#dPrev').innerHTML = `<div class="alerta">${esc(e.message)}</div>`; return; }
     $('#dPrev').innerHTML = `<table class="calc">
       ${ehVenda?`<tr><td>Energia</td><td>${fmtN(c2.kwh)} kWh × ${fmtN(c2.tarifaDesc,6)} (${fmtN(c2.desconto,2)}%)</td><td>${brl(c2.valorEnergia)}</td></tr>
       <tr><td>Fatura Cemig</td><td>${c2.contaInteira?'conta inteira':'só taxas'}</td><td>${brl(c2.taxas)}</td></tr>`:''}
+      ${!ehVenda?`<tr><td>Energia</td><td>${fmtN(c2.kwh)} kWh × ${fmtN(c2.tarifaUsada,7)}</td><td>${brl(c2.valorEnergia)}</td></tr>`:''}
+      ${c2.compras?`<tr><td>Compras do mês</td><td></td><td>- ${brl(c2.compras)}</td></tr>`:''}
       ${c2.outros?`<tr><td>Outros descontos</td><td></td><td>- ${brl(c2.outros)}</td></tr>`:''}
       <tr class="mut"><td>Valor atual</td><td></td><td>${brl(f.calc.valorAPagar)}</td></tr>
       <tr class="tot"><td>Novo valor</td><td></td><td>${brl(c2.valorAPagar)}</td></tr>
       ${ehVenda?`<tr class="mut"><td>Cliente pagaria / economia</td><td></td><td>${brl(c2.pagaria)} / ${brl(c2.economia)}</td></tr>`:''}</table>`;
   };
-  ['#dPct','#dRs'].forEach(s => $(s).oninput = prev); const di = $('#dInteira'); if (di) di.onchange = prev; prev();
+  ['#dPct','#dRs','#dCompras','#dKwh','#dTar'].forEach(s => { const e = $(s); if (e) e.oninput = prev; }); const di = $('#dInteira'); if (di) di.onchange = prev; prev();
   $('#dCanc').onclick = fecharModal;
   const salvar = async (ajNovo, desc) => {
     const c2 = calcFatura(cli, f.cemig, ajNovo, f.competencia);
@@ -1795,6 +1807,7 @@ function editarCliente(c, itemLote){
       <label class="campo">Já usado no ciclo antes do sistema<input name="p_usoInicial" inputmode="decimal" value="${p.usoInicial?fmtN(p.usoInicial,2):''}"></label>
       <label class="campo">Já cobrado no ciclo antes do sistema (R$)<input name="p_cobradoInicial" inputmode="decimal" value="${p.cobradoInicial?fmtN(p.cobradoInicial,2):''}"></label>
       <label class="campo">Grupo (UCs que dividem o mesmo limite)<input name="p_grupo" value="${esc(p.grupo||'')}" placeholder="Ex.: Imigrantes"></label>
+      <label class="check larg"><input type="checkbox" name="p_abatimentoCompras" ${p.abatimentoCompras?'checked':''}> Abater as compras do mês (notinhas): pedir o valor das compras ao gerar a fatura</label>
       <label class="check larg"><input type="checkbox" name="p_semCobranca" ${p.semCobranca?'checked':''}> Só acompanhar: não cobrar o excedente (ex.: acerto em serviços)</label>
       <label class="campo larg">Acordo em palavras<textarea name="p_regraTexto" rows="2" placeholder="Como foi combinado com o cliente">${esc(p.regraTexto||'')}</textarea></label>
       <label class="campo">Fórmula própria do uso (opcional)<input name="p_formulaUso" value="${esc(p.formulaUso||'')}" placeholder="ex.: kwh*tarifa + taxas"></label>
@@ -1827,7 +1840,7 @@ function editarCliente(c, itemLote){
         incluirTaxas: g('p_incluirTaxas').checked, incluirContaCemig: g('p_incluirContaCemig').checked,
         grupo: g('p_grupo').value.trim(), semCobranca: g('p_semCobranca').checked,
         regraTexto: g('p_regraTexto').value.trim(), formulaUso: g('p_formulaUso').value.trim(), formulaCobranca: g('p_formulaCobranca').value.trim(),
-        cicloInicio: g('p_cicloInicio').value, cicloMeses: num(g('p_cicloMeses').value) || 12, usoInicial: num(g('p_usoInicial').value) || 0, cobradoInicial: num(g('p_cobradoInicial').value) || 0 },
+        abatimentoCompras: g('p_abatimentoCompras').checked, cicloInicio: g('p_cicloInicio').value, cicloMeses: num(g('p_cicloMeses').value) || 12, usoInicial: num(g('p_usoInicial').value) || 0, cobradoInicial: num(g('p_cobradoInicial').value) || 0 },
       ...(c.testeCadastro ? {testeCadastro: c.testeCadastro} : {}) };
     for (const k of ['formulaUso','formulaCobranca']) if (dados.permuta[k]) { try { avaliarFormula(dados.permuta[k], {...Object.fromEntries(Object.keys(VARS_FORMULA).map(v=>[v,1])), usoMedida:1, saldoAcum:1}); } catch(err){ toast('Fórmula inválida: ' + err.message, 'erro'); return; } }
     if (!dados.nome || !dados.uc){ toast('Preencha nome e UC.', 'erro'); return; }
