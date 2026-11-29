@@ -378,11 +378,25 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
   if (p.formulaCobranca) valorAPagar = Math.max(0, r2(avaliarFormula(p.formulaCobranca, {...varsF, limite, utilizado, usoMedida, excedente})));
   if (p.semCobranca) valorAPagar = 0;
 
+  let ciclo = null;
   if (p.apuracao === 'acumulada'){
-    const usados = anteriores.reduce((s,f)=>s + (f.calc?.usoMedida||0), 0) + usoMedida;
-    const limites = (anteriores.length + 1) * limite;
+    // Ciclo fechado (ex.: 12 meses a partir de 2026-03): o crédito do ciclo inteiro vale desde o 1º mês,
+    // e o que foi usado/cobrado antes de entrar no sistema entra por usoInicial/cobradoInicial.
+    let ant = anteriores, usoIni = 0, cobIni = 0, limites;
+    const mIdx = c => { const m = String(c||'').match(/^(\d{4})-(\d{2})/); return m ? (+m[1])*12 + (+m[2]) - 1 : null; };
+    const iIni = mIdx(p.cicloInicio), iAtual = mIdx(cemig.competencia);
+    if (iIni !== null && iAtual !== null){
+      const meses = Number(p.cicloMeses) || 12, k = Math.max(0, Math.floor((iAtual - iIni) / meses)), ini = iIni + k*meses;
+      ant = anteriores.filter(f => { const i = mIdx(f.competencia); return i !== null && i >= ini && i < iAtual; });
+      if (k === 0){ usoIni = Number(p.usoInicial) || 0; cobIni = Number(p.cobradoInicial) || 0; }
+      limites = meses * limite;
+      const mes = n => `${String(n%12+1).padStart(2,'0')}/${Math.floor(n/12)}`;
+      ciclo = { de: mes(ini), ate: mes(ini + meses - 1), meses, usoInicial: usoIni, cobradoInicial: cobIni };
+    } else limites = (anteriores.length + 1) * limite;
+    const usados = usoIni + ant.reduce((s,f)=>s + (f.calc?.usoMedida||0), 0) + usoMedida;
     saldoAcum = r2(limites - usados);
-    const jaCobrado = anteriores.reduce((s,f)=>s + (f.calc?.valorAPagar||0), 0);
+    const jaCobrado = cobIni + ant.reduce((s,f)=>s + (f.calc?.valorAPagar||0), 0);
+    if (ciclo) Object.assign(ciclo, { creditoCiclo: r2(limites), usadoCiclo: r2(usados), jaCobrado: r2(jaCobrado) });
     const excAcum = Math.max(0, -saldoAcum);
     const excR = p.base === 'kwh' ? excAcum * tarifa * (1 - desc) : excAcum;
     valorAPagar = p.semCobranca ? 0 : Math.max(0, r2(excR * (1 - descExc) - jaCobrado));
@@ -394,7 +408,7 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
   const pagaria = r2(kwh * tarifa + (cemig.taxas||0));
   return { tipo:'permuta', valorAntesExtra, outros: ajuste.outrosDescontos || 0, descontoCobranca: ajuste.descontoCobranca || 0, base: p.base || 'reais', apuracao: p.apuracao || 'mensal', valoracao: p.valoracao || 'cheia',
            tarifa, tarifaUsada, kwh, valorEnergia, taxas, contaCemig, utilizado, limite: limiteMedida, usoMedida,
-           saldoMes, saldoAcum, excedente, grupo: p.grupo || '', usadoGrupo, regraPropria: !!(p.formulaUso || p.formulaCobranca), limiteTotal, semCobranca: !!p.semCobranca, descontoExcedente: Number(p.descontoExcedente)||0,
+           saldoMes, saldoAcum, ciclo, excedente, grupo: p.grupo || '', usadoGrupo, regraPropria: !!(p.formulaUso || p.formulaCobranca), limiteTotal, semCobranca: !!p.semCobranca, descontoExcedente: Number(p.descontoExcedente)||0,
            valorAPagar, total: valorAPagar, pagaria, economia: r2(pagaria - valorAPagar), desconto: cli.desconto ?? 30 };
 }
 
@@ -504,6 +518,9 @@ async function gerarPdfFatura({cfg, cli, fatura, historico, cemigBytes, logoByte
     ...(c.descontoExcedente && !c.semCobranca ? [[`Desconto sobre o excedente (${c.descontoExcedente}%)`, '', '', '- ' + brl(r2(c.excedente*c.descontoExcedente/100))]] : []),
     ...(c.descontoCobranca ? [[`Desconto extra (${fmtN(c.descontoCobranca,2)}%)`, '', '', '- ' + brl(r2(c.valorAntesExtra*c.descontoCobranca/100))]] : []),
     ...(c.outros ? [['Outros descontos', '', '', '- ' + brl(c.outros)]] : []),
+    ...(c.ciclo ? [[`Crédito da permuta no ciclo ${c.ciclo.de} a ${c.ciclo.ate}`, '', '', c.base==='kwh'? fmtN(c.ciclo.creditoCiclo)+' kWh' : brl(c.ciclo.creditoCiclo)],
+      ['Total usado no ciclo até este mês', '', '', c.base==='kwh'? fmtN(c.ciclo.usadoCiclo)+' kWh' : brl(c.ciclo.usadoCiclo)],
+      ...(c.ciclo.jaCobrado ? [['Já cobrado em faturas anteriores do ciclo', '', '', '- '+brl(c.ciclo.jaCobrado)]] : [])] : []),
     ...(c.saldoAcum !== null ? [['Saldo acumulado da permuta', '', '', c.base==='kwh'? fmtN(c.saldoAcum)+' kWh' : brl(c.saldoAcum)]] : []),
   ] : [
     ['Consumo do mês (Cemig)', fmtN(cm.consumo), '', ''],
@@ -1136,6 +1153,7 @@ function resumoCalc(c){
     ${c.usadoGrupo?`<tr><td>Limite do grupo "${esc(c.grupo)}"</td><td>já usado por outras UCs: ${c.base==='kwh'?fmtN(c.usadoGrupo)+' kWh':brl(c.usadoGrupo)}</td><td>${c.base==='kwh'?fmtN(c.limiteTotal)+' kWh':brl(c.limiteTotal)}</td></tr>`:''}
     <tr><td>Limite disponível</td><td>${c.base==='kwh'?`uso ${fmtN(c.usoMedida)} kWh`:''}</td><td>${c.base==='kwh'?fmtN(c.limite)+' kWh':brl(c.limite)}</td></tr>
     <tr><td>Excedente</td><td>${c.semCobranca?'não cobrado (só acompanhamento)':c.descontoExcedente?`desconto ${c.descontoExcedente}%`:''}</td><td>${brl(c.excedente)}</td></tr>
+    ${c.ciclo?`<tr class="mut"><td>Ciclo ${c.ciclo.de} a ${c.ciclo.ate}</td><td>crédito ${c.base==='kwh'?fmtN(c.ciclo.creditoCiclo)+' kWh':brl(c.ciclo.creditoCiclo)} · usado ${c.base==='kwh'?fmtN(c.ciclo.usadoCiclo)+' kWh':brl(c.ciclo.usadoCiclo)}</td><td>${c.ciclo.jaCobrado?'já cobrado '+brl(c.ciclo.jaCobrado):''}</td></tr>`:''}
     ${c.saldoAcum!==null?`<tr class="mut"><td>Saldo acumulado</td><td></td><td>${c.base==='kwh'?fmtN(c.saldoAcum)+' kWh':brl(c.saldoAcum)}</td></tr>`:''}
     <tr class="tot"><td>Valor a cobrar</td><td></td><td>${brl(c.valorAPagar)}</td></tr></table>`;
 }
@@ -1772,6 +1790,10 @@ function editarCliente(c, itemLote){
       <label class="campo">Valor da energia na permuta${sel('p_valoracao', p.valoracao||'cheia', [['cheia','Tarifa cheia da Cemig'],['desconto','Tarifa com o desconto do cliente']])}</label>
       <label class="campo">Apuração${sel('p_apuracao', p.apuracao||'mensal', [['mensal','Mês a mês'],['acumulada','Acumulada (sobra passa para o mês seguinte)']])}</label>
       <label class="campo">Desconto sobre o excedente (%)<input name="p_descontoExcedente" inputmode="decimal" value="${p.descontoExcedente??''}"></label>
+      <label class="campo">Ciclo da apuração acumulada: começa em<input name="p_cicloInicio" type="month" value="${esc(p.cicloInicio||'')}"></label>
+      <label class="campo">Meses do ciclo<input name="p_cicloMeses" inputmode="numeric" value="${p.cicloInicio?(p.cicloMeses||12):''}" placeholder="12"></label>
+      <label class="campo">Já usado no ciclo antes do sistema<input name="p_usoInicial" inputmode="decimal" value="${p.usoInicial?fmtN(p.usoInicial,2):''}"></label>
+      <label class="campo">Já cobrado no ciclo antes do sistema (R$)<input name="p_cobradoInicial" inputmode="decimal" value="${p.cobradoInicial?fmtN(p.cobradoInicial,2):''}"></label>
       <label class="campo">Grupo (UCs que dividem o mesmo limite)<input name="p_grupo" value="${esc(p.grupo||'')}" placeholder="Ex.: Imigrantes"></label>
       <label class="check larg"><input type="checkbox" name="p_semCobranca" ${p.semCobranca?'checked':''}> Só acompanhar: não cobrar o excedente (ex.: acerto em serviços)</label>
       <label class="campo larg">Acordo em palavras<textarea name="p_regraTexto" rows="2" placeholder="Como foi combinado com o cliente">${esc(p.regraTexto||'')}</textarea></label>
@@ -1804,7 +1826,8 @@ function editarCliente(c, itemLote){
         valoracao: g('p_valoracao').value, apuracao: g('p_apuracao').value, descontoExcedente: num(g('p_descontoExcedente').value) || 0,
         incluirTaxas: g('p_incluirTaxas').checked, incluirContaCemig: g('p_incluirContaCemig').checked,
         grupo: g('p_grupo').value.trim(), semCobranca: g('p_semCobranca').checked,
-        regraTexto: g('p_regraTexto').value.trim(), formulaUso: g('p_formulaUso').value.trim(), formulaCobranca: g('p_formulaCobranca').value.trim() },
+        regraTexto: g('p_regraTexto').value.trim(), formulaUso: g('p_formulaUso').value.trim(), formulaCobranca: g('p_formulaCobranca').value.trim(),
+        cicloInicio: g('p_cicloInicio').value, cicloMeses: num(g('p_cicloMeses').value) || 12, usoInicial: num(g('p_usoInicial').value) || 0, cobradoInicial: num(g('p_cobradoInicial').value) || 0 },
       ...(c.testeCadastro ? {testeCadastro: c.testeCadastro} : {}) };
     for (const k of ['formulaUso','formulaCobranca']) if (dados.permuta[k]) { try { avaliarFormula(dados.permuta[k], {...Object.fromEntries(Object.keys(VARS_FORMULA).map(v=>[v,1])), usoMedida:1, saldoAcum:1}); } catch(err){ toast('Fórmula inválida: ' + err.message, 'erro'); return; } }
     if (!dados.nome || !dados.uc){ toast('Preencha nome e UC.', 'erro'); return; }
