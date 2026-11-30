@@ -2583,6 +2583,19 @@ async function baixarBackup(botao){
   const ok = await salvarArquivo(`backup-seltec-${new Date().toISOString().slice(0,10)}.zip`, blob);
   if (ok) toast(`Backup baixado: ${Object.keys(S.clientes).length} clientes, ${fs.length} faturas` + (faltou ? ` (${faltou} sem PDF guardado)` : ''));
 }
+/* Fatura que já existe no destino: o que está lá vale (status, ajustes, PDF), mas nunca anda para trás.
+   Do backup entra só o que falta: campos vazios, status mais avançado (enviada/paga), ajustes quando lá não tem. */
+const RANK_STATUS = {cancelada:-1, gerada:0, sem_cobranca:0, enviada:1, paga:2};
+function mesclarFatura(nova, atual){
+  if (!atual) return {f:{...nova}, usaPdfNovo:true};
+  const f = {...atual};
+  for (const [k, v] of Object.entries(nova)) if (f[k] == null || f[k] === '') f[k] = v;
+  if ((RANK_STATUS[nova.status] ?? 0) > (RANK_STATUS[atual.status] ?? 0)){ f.status = nova.status; for (const k of ['enviadaEm','pagaEm','recebidoEm']) if (nova[k]) f[k] = nova[k]; }
+  let usaPdfNovo = false;
+  if (!Object.keys(atual.ajuste||{}).length && Object.keys(nova.ajuste||{}).length){ f.ajuste = nova.ajuste; f.calc = nova.calc; if (nova.descontosAplicados) f.descontosAplicados = nova.descontosAplicados; usaPdfNovo = true; }
+  if (!atual.cemigPagaEm && nova.cemigPagaEm){ f.cemigPagaEm = nova.cemigPagaEm; if (nova.cemigComprovante) f.cemigComprovante = nova.cemigComprovante; }
+  return {f, usaPdfNovo};
+}
 async function restaurarBackup(arq){
   let dados, z = null;
   try {
@@ -2591,17 +2604,19 @@ async function restaurarBackup(arq){
   } catch(e){ toast('Arquivo de backup inválido.', 'erro'); return; }
   const cs = Object.values(dados.clientes||{}), fs = Object.values(dados.faturas||{}), ccs = Object.values(dados.contasCemig||{}), rs = Object.values(dados.reembolsos||{}), rls = Object.values(dados.reembolsoLotes||{}), ens = Object.values(dados.energia||{});
   const comPdf = z ? Object.keys(z.files).filter(n=>n.startsWith('pdfs/')).length : 0;
-  if (!await confirmar(`Restaurar ${cs.length} clientes, ${fs.length} faturas${ccs.length?`, ${ccs.length} contas Cemig`:''}${rs.length?` e ${rs.length} lançamentos de reembolso`:''}${comPdf?` com ${comPdf} PDFs`:''}? Registros com o mesmo código serão substituídos.${dados.cfg?' Os ajustes da empresa também serão restaurados.':''}`, 'Restaurar')) return;
+  if (!await confirmar(`Restaurar ${cs.length} clientes, ${fs.length} faturas${ccs.length?`, ${ccs.length} contas Cemig`:''}${rs.length?` e ${rs.length} lançamentos de reembolso`:''}${comPdf?` com ${comPdf} PDFs`:''}? Faturas que já existem aqui ficam como estão (só completo o que faltar e atualizo se no backup ela já foi enviada ou paga). Clientes e contas com o mesmo código serão substituídos.${dados.cfg?' Os ajustes da empresa também serão restaurados.':''}`, 'Restaurar')) return;
   const aviso = document.createElement('div'); aviso.className = 'toast'; aviso.textContent = 'Restaurando…'; $('#toasts').appendChild(aviso);
   try {
     for (const c of cs) await gravarCliente(c);
     let i = 0;
     for (const f0 of fs){
       aviso.textContent = `Restaurando faturas… ${++i}/${fs.length}`;
-      const f = {...f0};
+      const atual = S.faturas[f0.id];
+      const {f, usaPdfNovo} = mesclarFatura(f0, atual);
       for (const [tipo, campo, chave] of [['seltec','pdfId', f.id], ['cemig','cemigPdfId','cemig_'+f.id]]){
         const arqPdf = z && z.file(`pdfs/${f.id}_${tipo}.pdf`);
         if (!arqPdf) continue;
+        if (atual && atual[campo] && !(tipo === 'seltec' && usaPdfNovo)){ f[campo] = atual[campo]; continue; }
         const bytes = await arqPdf.async('uint8array');
         if (S.assets){ try { const up = await S.assets.upload(new Blob([bytes],{type:'application/pdf'})); f[campo] = up.id; continue; } catch(e){} }
         S.pdfMem.set(chave, bytes); delete f[campo];
