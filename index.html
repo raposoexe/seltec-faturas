@@ -211,6 +211,7 @@ body.sem-app header, body.sem-app .wrap{display:none}
 @media (max-width:620px){.te-cab,.te-lin{grid-template-columns:28px minmax(0,1fr) 96px}.te-cab span:last-child,.te-lin>span:last-child{display:none}}
 .sel-mes{display:flex;gap:6px;align-items:center;flex-wrap:nowrap}.sel-mes select{width:auto;min-height:40px}.sel-mes .mini-btn{min-width:40px;min-height:40px;font-size:18px}
 @media (max-width:620px){.cena-num{display:none}}
+.filtros-venc{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 4px}.filtros-venc select,.filtros-venc input{min-height:40px}
 </style>
 </head>
 <body>
@@ -1259,8 +1260,16 @@ function telaPainel(v){
     if (ehCobravel(f) && (f.vencimento||'').startsWith(mv)) itensVenc.push({dia:f.vencimento, tipo:'rec', f, valor:f.calc.valorAPagar});
     if (f.cemig?.total > 0 && (f.cemig.vencimento||'').startsWith(mv) && f.situacaoCemig !== 'retida') itensVenc.push({dia:f.cemig.vencimento, tipo:'cem', f, valor:f.cemig.total});
   });
-  const porDia = {}; itensVenc.forEach(i => (porDia[i.dia] = porDia[i.dia] || []).push(i));
   const hoje = hojeISO();
+  // filtros do quadro de vencimentos
+  const vTipo = P.vTipo || 'tudo', vSit = P.vSit || 'todas', vPag = P.vPag || '';
+  const okItem = i => i.tipo==='rec' ? i.f.status==='paga' : cemigPaga(i.f);
+  const pagadoresVenc = [...new Set(itensVenc.filter(i=>i.tipo==='cem').map(i=>quemPagaCemig(i.f)))].sort();
+  const itensFiltrados = itensVenc.filter(i => (vTipo==='tudo' || i.tipo===vTipo)
+    && (vSit==='todas' || (vSit==='abertas' && !okItem(i)) || (vSit==='pagas' && okItem(i)) || (vSit==='atrasadas' && !okItem(i) && i.dia < hoje))
+    && (!vPag || (i.tipo==='cem' && quemPagaCemig(i.f)===vPag)));
+  const totF = r2(itensFiltrados.reduce((s,i)=>s+i.valor,0)), abF = r2(itensFiltrados.filter(i=>!okItem(i)).reduce((s,i)=>s+i.valor,0));
+  const porDia = {}; itensFiltrados.forEach(i => (porDia[i.dia] = porDia[i.dia] || []).push(i));
 
   v.innerHTML += `
   ${S.snapshot ? `<div class="alerta">Esta é a <b>cópia offline</b> da plataforma, com os dados de ${new Date(S.snapshot).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}. O que você mudar aqui fica só neste computador. Para levar as mudanças para a plataforma, use Ajustes → Baixar backup completo e depois, na plataforma, Ajustes → Restaurar backup.</div>` : ''}
@@ -1286,6 +1295,13 @@ function telaPainel(v){
   <section class="card">
     <div class="lin venc-topo"><h2 style="margin:0">Vencimentos de ${compLabel(mv)}</h2>
       <div class="acoes nav-mes" style="margin:0"><button class="btn sec mini" id="vAnt" aria-label="Mês anterior">${ic('esq')}</button><button class="btn sec mini" id="vHoje">Hoje</button><button class="btn sec mini" id="vProx" aria-label="Próximo mês">${ic('dir')}</button></div></div>
+    <div class="filtros-venc">
+      <label class="sel">Mês do vencimento <input type="month" id="vMes" value="${mv}"></label>
+      <label class="sel">Tipo <select id="vTipo"><option value="tudo">Tudo</option><option value="rec" ${vTipo==='rec'?'selected':''}>Receber (faturas Seltec)</option><option value="cem" ${vTipo==='cem'?'selected':''}>Pagar (contas Cemig)</option></select></label>
+      <label class="sel">Situação <select id="vSit"><option value="todas">Todas</option><option value="abertas" ${vSit==='abertas'?'selected':''}>Em aberto</option><option value="atrasadas" ${vSit==='atrasadas'?'selected':''}>Atrasadas</option><option value="pagas" ${vSit==='pagas'?'selected':''}>Pagas</option></select></label>
+      ${pagadoresVenc.length?`<label class="sel">Quem paga a Cemig <select id="vPag"><option value="">Todos</option>${pagadoresVenc.map(p=>`<option ${p===vPag?'selected':''}>${esc(p)}</option>`).join('')}</select></label>`:''}
+    </div>
+    <p class="small">${itensFiltrados.length} vencimento${itensFiltrados.length!==1?'s':''} · total ${brl(totF)} · em aberto <b>${brl(abF)}</b>${itensFiltrados.length!==itensVenc.length?` <button class="btn sec mini" id="vLimpar">Limpar filtros</button>`:''}</p>
     ${Object.keys(porDia).length ? `<div class="dias-chips">${Object.keys(porDia).sort().map(d=>`<a href="#painel" data-dia="${d}" class="dia-chip ${d<hoje?'passou':d===hoje?'hoje':''}"><b>${d.slice(8)}</b><span>${porDia[d].length}</span></a>`).join('')}</div>
     <div class="venc">${Object.keys(porDia).sort().map(d => { const its = porDia[d]; const tot = r2(its.reduce((s,i)=>s+i.valor,0));
       return `<div class="venc-dia ${d<hoje?'passou':d===hoje?'hoje':''}" id="dia-${d}"><div class="venc-cab"><b>Dia ${d.slice(8)}</b><span>${new Date(d+'T12:00').toLocaleDateString('pt-BR',{weekday:'long'})}${d===hoje?' · hoje':''}</span><span class="tot">${brl(tot)}</span></div>
@@ -1293,7 +1309,7 @@ function telaPainel(v){
           return `<div class="venc-item ${ok?'ok':(d<hoje?'atrasado':'')}"><span class="tag ${i.tipo}">${i.tipo==='rec'?'Receber':'Pagar Cemig'}</span>
             <span class="quem"><b>${esc(c.nome||'?')}</b><small>${i.tipo==='rec'?`fatura Seltec ${compCurta(i.f.competencia)}`:`paga: ${esc(quemPagaCemig(i.f))}`}</small></span>
             <span class="v">${brl(i.valor)}</span>${i.tipo==='rec'?botaoRec(i.f):botaoCem(i.f)}</div>`; }).join('')}</div>`; }).join('')}</div>`
-    : '<p class="muted">Nenhum vencimento registrado neste mês.</p>'}
+    : `<p class="muted">${itensVenc.length?'Nenhum vencimento com esses filtros.':'Nenhum vencimento registrado neste mês.'}</p>`}
   </section>
   <section class="card"><h2>Contas Cemig atrasadas <span class="n">${cemAtras.length}</span></h2>
     ${cemAtras.length ? `<p class="small">Total em atraso: <b class="neg">${brl(r2(cemAtras.reduce((s,f)=>s+f.cemig.total,0)))}</b>. Agrupado por quem paga a conta.</p>
@@ -1319,6 +1335,11 @@ function telaPainel(v){
   $('#vAnt').onclick = () => { P.mesVenc = somaMes(P.mesVenc, -1); render(); };
   $('#vProx').onclick = () => { P.mesVenc = somaMes(P.mesVenc, 1); render(); };
   $('#vHoje').onclick = () => { P.mesVenc = hojeISO().slice(0,7); render(); };
+  $('#vMes').onchange = e => { if (e.target.value){ P.mesVenc = e.target.value; render(); } };
+  $('#vTipo').onchange = e => { P.vTipo = e.target.value; if (P.vTipo==='rec') P.vPag=''; render(); };
+  $('#vSit').onchange = e => { P.vSit = e.target.value; render(); };
+  const vp = $('#vPag'); if (vp) vp.onchange = e => { P.vPag = e.target.value; render(); };
+  const vl = $('#vLimpar'); if (vl) vl.onclick = () => { P.vTipo='tudo'; P.vSit='todas'; P.vPag=''; render(); };
   $$('[data-dia]', v).forEach(a => a.onclick = e => { e.preventDefault(); $('#dia-'+a.dataset.dia)?.scrollIntoView({behavior:'smooth', block:'start'}); });
   $$('[data-busca]', v).forEach(x => x.onclick = () => { P.busca = x.dataset.busca; render(); setTimeout(()=>$('#hist')?.scrollIntoView({behavior:'smooth'}), 50); });
   ligarBotoesPagamento(v); ligarTooltip(v);
