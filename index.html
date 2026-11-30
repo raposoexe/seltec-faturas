@@ -473,6 +473,8 @@ function crc16(str){
   return crc.toString(16).toUpperCase().padStart(4,'0');
 }
 const semAcento = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9 .\-@]/g,'').trim();
+// Pix de quem recebe a fatura: o do cliente, se ele tiver um próprio; senão o da empresa
+const pixDoCliente = (cli, cfg) => (cli && cli.pixChave) ? {chave:cli.pixChave, nome:cli.pixNome || cfg.pixNome, cidade:cfg.pixCidade} : {chave:cfg.pixChave, nome:cfg.pixNome, cidade:cfg.pixCidade};
 function pixPayload({chave, nome, cidade, valor, txid}){
   const f = (id, v) => id + String(v.length).padStart(2,'0') + v;
   let k = String(chave||'').trim();
@@ -621,12 +623,13 @@ async function gerarPdfFatura({cfg, cli, fatura, historico, cemigBytes, logoByte
   // Pix
   const px = M + 300, pw = W - M - px;
   let yp = yBloco;
-  if (c.valorAPagar > 0 && cfg.pixChave){
+  const pxc = pixDoCliente(cli, cfg);
+  if (c.valorAPagar > 0 && pxc.chave){
     box(px, yp-200, pw, 210, CLARO, LINHA);
     T('Pague com Pix', px+12, yp-6, {size:11, bold:true, color:C1});
-    T(`Recebedor: ${cfg.pixNome||''}`, px+12, yp-20, {size:8});
-    T(`Chave: ${cfg.pixChave}`, px+12, yp-31, {size:8});
-    const payload = pixPayload({chave:cfg.pixChave, nome:cfg.pixNome, cidade:cfg.pixCidade, valor:c.valorAPagar,
+    T(`Recebedor: ${pxc.nome||''}`, px+12, yp-20, {size:8});
+    T(`Chave: ${pxc.chave}`, px+12, yp-31, {size:8});
+    const payload = pixPayload({...pxc, valor:c.valorAPagar,
       txid:`${soDigitos(cli.uc).slice(-8)}${fatura.competencia.replace('-','')}`});
     fatura.pix = payload;
     try {
@@ -1600,7 +1603,7 @@ async function baixarPdf(f){
 }
 function textoWhats(f){
   const cli = S.clientes[f.clienteId] || {}, c = f.calc || {};
-  const pix = c.valorAPagar > 0 && S.cfg.pixChave ? (f.pix || pixPayload({chave:S.cfg.pixChave, nome:S.cfg.pixNome, cidade:S.cfg.pixCidade, valor:c.valorAPagar, txid:`${soDigitos(cli.uc).slice(-8)}${f.competencia.replace('-','')}`})) : '';
+  const pix = c.valorAPagar > 0 && pixDoCliente(cli, S.cfg).chave ? (pixPayload({...pixDoCliente(cli, S.cfg), valor:c.valorAPagar, txid:`${soDigitos(cli.uc).slice(-8)}${f.competencia.replace('-','')}`})) : '';
   const situacao = c.valorAPagar > 0 ? `Neste mês o uso passou o limite da permuta em ${brl(c.excedente)}. Valor a pagar: ${brl(c.valorAPagar)}, vencimento ${isoParaBR(f.vencimento)}.\n\nPix copia e cola:\n${pix}` : 'Neste mês o uso ficou dentro do limite da permuta: não há valor a pagar.';
   const tpl = c.tipo === 'permuta' ? S.cfg.msgPermuta : S.cfg.msgVenda;
   return tpl.replace(/\{(\w+)\}/g, (m,k) => ({nome:cli.nome, empresa:S.cfg.empresa, mes:compLabel(f.competencia), valor:brl(c.valorAPagar), vencimento:isoParaBR(f.vencimento), economia:brl(c.economia), pix, situacao}[k] ?? m));
@@ -2083,6 +2086,9 @@ function editarCliente(c, itemLote){
     <label class="campo larg">Endereço<input name="endereco" value="${esc(c.endereco||'')}"></label>
     <label class="campo">WhatsApp (com DDD)<input name="whatsapp" inputmode="tel" value="${esc(c.whatsapp||'')}" placeholder="33 99999-9999"></label>
     <label class="campo">Localização no mapa <small>(opcional: latitude, longitude do Google Maps)</small><input name="geo" value="${esc(c.geo||'')}" placeholder="-17.857, -41.505"></label>
+    <div class="grade2"><label class="campo">Chave Pix própria <small>(vazio = Pix da empresa)</small><input name="pixChave" value="${esc(c.pixChave||'')}" placeholder="ex.: +5533988099372"></label>
+    <label class="campo">Nome de quem recebe esse Pix<input name="pixNome" value="${esc(c.pixNome||'')}"></label></div>
+    <label class="campo">Recebe energia da usina <small>(como na planilha)</small><input name="usinaOrigem" value="${esc(c.usinaOrigem||'')}"></label>
     <label class="campo">Titular da conta Cemig<input name="titularCemig" value="${esc(c.titularCemig||cm?.titular||'')}"></label>
     <label class="campo">Quem paga a conta Cemig<input name="pagadorCemig" value="${esc(c.pagadorCemig||'')}" placeholder="Seltec, Jomar, o próprio cliente…"></label>
     <label class="campo">Reembolso ao Jomar${sel('reembolsoJomar', c.reembolsoJomar||'', [['','A confirmar'],['sim','Sim: o Jomar paga e a Seltec reembolsa'],['nao','Não reembolsa']])}</label>
@@ -2129,7 +2135,7 @@ function editarCliente(c, itemLote){
     const id = (!novo && c.id) || ('uc' + soDigitos(uc));
     if (novo && S.clientes[id]){ toast('Já existe um cliente com essa UC.', 'erro'); return; }
     const dados = { ...(!novo ? c : {}), id, nome: g('nome').value.trim(), reembolsoJomar: g('reembolsoJomar').value, uc, instalacao: g('instalacao').value.trim(), endereco: g('endereco').value.trim(),
-      whatsapp: g('whatsapp').value.trim(), geo: g('geo').value.trim(), titularCemig: g('titularCemig').value.trim(), pagadorCemig: g('pagadorCemig').value.trim(),
+      whatsapp: g('whatsapp').value.trim(), geo: g('geo').value.trim(), pixChave: g('pixChave').value.trim(), pixNome: g('pixNome').value.trim(), usinaOrigem: g('usinaOrigem').value.trim(), titularCemig: g('titularCemig').value.trim(), pagadorCemig: g('pagadorCemig').value.trim(),
       responsavel: g('responsavel').value.trim(), tipo: g('tipo').value, desconto: num(g('desconto').value) ?? 30,
       inicioContrato: g('inicioContrato').value, economiaAnterior: num(g('economiaAnterior').value) || 0, cobrarTaxas: g('cobrarTaxas').checked, repassarContaInteira: g('repassarContaInteira').checked,
       classe: c.classe || '', obs: g('obs').value.trim(), atualizadoEm: new Date().toISOString(),
