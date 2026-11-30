@@ -1590,6 +1590,7 @@ async function regerarPdf(f, atualizarDrive){
 }
 const nomeArquivo = f => `Fatura ${S.cfg.empresa||'Seltec'} - ${S.clientes[f.clienteId]?.nome||''} - ${compLabel(f.competencia).replace('/','-')}.pdf`.replace(/[\\/:*?"<>|]/g,'');
 async function baixarPdf(f){
+  if (pixDesatualizado(f)){ await regerarPdf(f); f = S.faturas[f.id] || f; }
   if (!f) return;
   const bytes = await bytesDoPdf(f);
   if (!bytes){ toast('PDF não encontrado. Use "Refazer PDF".', 'erro'); return; }
@@ -1601,9 +1602,21 @@ async function baixarPdf(f){
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nomeArquivo(f); document.body.appendChild(a); a.click(); setTimeout(()=>a.remove(), 500);
 }
+// Pix copia e cola da fatura, sempre com a chave atual do cliente (ou da empresa)
+function pixDaFatura(f){
+  const cli = S.clientes[f.clienteId] || {}, c = f.calc || {}, p = pixDoCliente(cli, S.cfg);
+  return c.valorAPagar > 0 && p.chave ? pixPayload({...p, valor:c.valorAPagar, txid:`${soDigitos(cli.uc).slice(-8)}${f.competencia.replace('-','')}`}) : '';
+}
+// PDF guardado com Pix diferente do atual (cliente mudou de chave): refaz sozinho
+const pixDesatualizado = f => !!f.pix && f.status !== 'paga' && pixDaFatura(f) && f.pix !== pixDaFatura(f);
+async function atualizarPixDasFaturas(clienteId){
+  const lista = Object.values(S.faturas).filter(f => f.clienteId === clienteId && pixDesatualizado(f));
+  for (const f of lista) await regerarPdf(f);
+  if (lista.length) toast(`${lista.length} fatura(s) refeita(s) com o Pix novo`);
+}
 function textoWhats(f){
   const cli = S.clientes[f.clienteId] || {}, c = f.calc || {};
-  const pix = c.valorAPagar > 0 && pixDoCliente(cli, S.cfg).chave ? (pixPayload({...pixDoCliente(cli, S.cfg), valor:c.valorAPagar, txid:`${soDigitos(cli.uc).slice(-8)}${f.competencia.replace('-','')}`})) : '';
+  const pix = pixDaFatura(f);
   const situacao = c.valorAPagar > 0 ? `Neste mês o uso passou o limite da permuta em ${brl(c.excedente)}. Valor a pagar: ${brl(c.valorAPagar)}, vencimento ${isoParaBR(f.vencimento)}.\n\nPix copia e cola:\n${pix}` : 'Neste mês o uso ficou dentro do limite da permuta: não há valor a pagar.';
   const tpl = c.tipo === 'permuta' ? S.cfg.msgPermuta : S.cfg.msgVenda;
   return tpl.replace(/\{(\w+)\}/g, (m,k) => ({nome:cli.nome, empresa:S.cfg.empresa, mes:compLabel(f.competencia), valor:brl(c.valorAPagar), vencimento:isoParaBR(f.vencimento), economia:brl(c.economia), pix, situacao}[k] ?? m));
@@ -1655,7 +1668,8 @@ async function mudarStatus(f, st){
   await gravarFatura(novo); toast(`${S.clientes[f.clienteId]?.nome}: ${STATUS[st][0].toLowerCase()}`);
   if (st === 'enviada' && f.status !== 'enviada' && !f.driveArquivadoEm) await arquivarNoDrive(novo);
 }
-function detalheFatura(f){
+function detalheFatura(f, jaRefez){
+  if (!jaRefez && pixDesatualizado(f)){ toast('O Pix do cliente mudou: refazendo o PDF…'); regerarPdf(f).then(() => detalheFatura(S.faturas[f.id] || f, true)); return; }
   const cli = S.clientes[f.clienteId]||{}, cm = f.cemig||{};
   abrirModal(`<h3>${esc(cli.nome)} · ${compLabel(f.competencia)}</h3>${chip(f.status)}
     ${resumoCalc(f.calc)}
@@ -1666,13 +1680,13 @@ function detalheFatura(f){
     ${f.driveCemigId?` · <a href="https://drive.google.com/file/d/${esc(f.driveCemigId)}/view" target="_blank" rel="noopener">conta no Drive</a>`:''}${f.driveSeltecId?` · <a href="https://drive.google.com/file/d/${esc(f.driveSeltecId)}/view" target="_blank" rel="noopener">fatura Seltec no Drive</a>`:''}
     ${f.driveArquivadoEm?` · arquivado no Drive em ${new Date(f.driveArquivadoEm).toLocaleDateString('pt-BR')}`:''}</p>
     <h4>Mensagem do WhatsApp</h4><textarea readonly rows="7">${esc(textoWhats(f))}</textarea>
-    <div class="acoes"><button class="btn sec" id="cpMsg">Copiar mensagem</button>${f.pix?'<button class="btn sec" id="cpPix">Copiar Pix</button>':''}
+    <div class="acoes"><button class="btn sec" id="cpMsg">Copiar mensagem</button>${pixDaFatura(f)?'<button class="btn sec" id="cpPix">Copiar Pix</button>':''}
     ${(f.driveCemigId||f.driveSeltecId) && S.mcp ? `<button class="btn sec" id="arqDrive">${f.driveArquivadoEm?'Arquivar no Drive de novo':'Arquivar no Drive agora'}</button>`:''}
     ${f.calc?.tipo!=='so_cemig'?`<button class="btn sec" id="descExtra">${f.calc?.tipo==='permuta'?'Ajustes / compras':'Desconto extra'}</button>`:''}
     <button class="btn sec" id="regerar">Refazer PDF</button><button class="btn perigo" id="exFat">Excluir</button><button class="btn" id="fechar">Fechar</button></div>`);
   $('#fechar').onclick = fecharModal;
   $('#cpMsg').onclick = () => navigator.clipboard.writeText(textoWhats(f)).then(()=>toast('Mensagem copiada'), ()=>toast('Não consegui copiar','erro'));
-  if (f.pix) $('#cpPix').onclick = () => navigator.clipboard.writeText(f.pix).then(()=>toast('Pix copiado'), ()=>toast('Não consegui copiar','erro'));
+  if (pixDaFatura(f)) $('#cpPix').onclick = () => navigator.clipboard.writeText(pixDaFatura(f)).then(()=>toast('Pix copiado'), ()=>toast('Não consegui copiar','erro'));
   $('#regerar').onclick = async () => { fecharModal(); await regerarPdf(f); };
   const de = $('#descExtra'); if (de) de.onclick = () => aplicarDesconto(f);
   const ad = $('#arqDrive'); if (ad) ad.onclick = async () => { fecharModal(); await arquivarNoDrive(f); };
@@ -2151,6 +2165,7 @@ function editarCliente(c, itemLote){
     if (dados.tipo !== 'permuta') delete dados.testeCadastro;
     try { await gravarCliente(dados); } catch(e){ return; }
     fecharModal(); toast('Cliente salvo');
+    if (!novo && ((c.pixChave||'') !== dados.pixChave || (c.pixNome||'') !== dados.pixNome)) atualizarPixDasFaturas(id);
     if (itemLote){ itemLote.clienteId = id; desenharLote(); } else render();
   };
 }
