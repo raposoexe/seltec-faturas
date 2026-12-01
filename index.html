@@ -1180,7 +1180,29 @@ const botaoCem = f => (!cemigPaga(f) && ['retida','processando'].includes(f.situ
   : cemigPaga(f)
   ? `<button class="mini-btn feito" data-cem="${f.id}" data-desf="1" title="Toque para desfazer">${ic('check')} Cemig paga</button>`
   : `<button class="mini-btn" data-cem="${f.id}">Cemig paga</button>`;
+// Conta da Cemig (o boleto): do PDF guardado, do Drive ou do link da planilha
+const temContaCemig = f => !!f && (fontePdfConta(f) !== 'sem' || !!f.pdfLink);
+const botaoContaCemig = f => temContaCemig(f) ? `<button class="mini-btn" data-pdfcem="${f.id}" title="Baixar a conta (boleto) da Cemig">${ic('baixar')} Conta Cemig</button>` : '';
+async function baixarContaCemig(f){
+  if (!f) return;
+  toast('Buscando a conta da Cemig…');
+  const bytes = await obterPdfConta(f).catch(() => null);
+  if (!bytes){
+    if (f.pdfLink){ window.open(f.pdfLink, '_blank', 'noopener'); return; }
+    toast('Não achei o PDF desta conta da Cemig.', 'erro'); return;
+  }
+  const c = S.clientes[f.clienteId] || {};
+  const nome = `Cemig_${(c.nome||'conta').replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'')}_${f.competencia||''}.pdf`;
+  const blob = new Blob([bytes], {type:'application/pdf'});
+  if (S.downloads){
+    try { await S.downloads.save({filename: nome, data: blob}); }
+    catch(e){ if (e.code !== 'declined') toast('Não foi possível baixar ('+e.code+').', 'erro'); }
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; document.body.appendChild(a); a.click(); setTimeout(()=>a.remove(), 500);
+}
 function ligarBotoesPagamento(raiz){
+  $$('[data-pdfcem]', raiz).forEach(b => b.onclick = async e => { e.stopPropagation(); b.disabled = true; await baixarContaCemig(acharConta(b.dataset.pdfcem)); b.disabled = false; });
   $$('[data-rec]', raiz).forEach(b => b.onclick = e => { e.stopPropagation(); b.disabled = true; marcarRecebida(S.faturas[b.dataset.rec], !!b.dataset.desf); });
   $$('[data-cem]', raiz).forEach(b => b.onclick = e => { e.stopPropagation(); b.disabled = true; marcarCemig(acharConta(b.dataset.cem), !!b.dataset.desf); });
 }
@@ -1308,13 +1330,13 @@ function telaPainel(v){
         ${its.map(i => { const c = S.clientes[i.f.clienteId]||{}; const ok = i.tipo==='rec' ? i.f.status==='paga' : cemigPaga(i.f);
           return `<div class="venc-item ${ok?'ok':(d<hoje?'atrasado':'')}"><span class="tag ${i.tipo}">${i.tipo==='rec'?'Receber':'Pagar Cemig'}</span>
             <span class="quem"><b>${esc(c.nome||'?')}</b><small>${i.tipo==='rec'?`fatura Seltec ${compCurta(i.f.competencia)}`:`paga: ${esc(quemPagaCemig(i.f))}`}</small></span>
-            <span class="v">${brl(i.valor)}</span>${i.tipo==='rec'?botaoRec(i.f):botaoCem(i.f)}</div>`; }).join('')}</div>`; }).join('')}</div>`
+            <span class="v">${brl(i.valor)}</span>${i.tipo==='rec'?botaoRec(i.f):botaoCem(i.f)+botaoContaCemig(i.f)}</div>`; }).join('')}</div>`; }).join('')}</div>`
     : `<p class="muted">${itensVenc.length?'Nenhum vencimento com esses filtros.':'Nenhum vencimento registrado neste mês.'}</p>`}
   </section>
   <section class="card"><h2>Contas Cemig atrasadas <span class="n">${cemAtras.length}</span></h2>
     ${cemAtras.length ? `<p class="small">Total em atraso: <b class="neg">${brl(r2(cemAtras.reduce((s,f)=>s+f.cemig.total,0)))}</b>. Agrupado por quem paga a conta.</p>
       ${Object.entries(atrasPorPag).sort((a,b)=>b[1].length-a[1].length).map(([pg, arr]) => `<details ${Object.keys(atrasPorPag).length<=3?'open':''}><summary><b>${esc(pg)}</b> · ${arr.length} conta${arr.length>1?'s':''} · ${brl(r2(arr.reduce((s,f)=>s+f.cemig.total,0)))}</summary>
-        ${arr.map(f => { const c = S.clientes[f.clienteId]||{}; return `<div class="venc-item atrasado"><span class="quem"><b>${esc(c.nome||'?')}</b><small>${compLabel(f.competencia)} · venceu ${isoParaBR(f.cemig.vencimento)} (há ${dias(f.cemig.vencimento)} dias)${f.ccId && S.contasCemig[f.ccId]?.consultaEm ? ` · última conferência no portal ${esc(S.contasCemig[f.ccId].consultaEm.slice(0,5))}` : ''}${f.pdfLink?` · <a href="${esc(f.pdfLink)}" target="_blank" rel="noopener">PDF</a>`:''}</small></span><span class="v">${brl(f.cemig.total)}</span>${botaoCem(f)}</div>`; }).join('')}</details>`).join('')}`
+        ${arr.map(f => { const c = S.clientes[f.clienteId]||{}; return `<div class="venc-item atrasado"><span class="quem"><b>${esc(c.nome||'?')}</b><small>${compLabel(f.competencia)} · venceu ${isoParaBR(f.cemig.vencimento)} (há ${dias(f.cemig.vencimento)} dias)${f.ccId && S.contasCemig[f.ccId]?.consultaEm ? ` · última conferência no portal ${esc(S.contasCemig[f.ccId].consultaEm.slice(0,5))}` : ''}</small></span><span class="v">${brl(f.cemig.total)}</span>${botaoCem(f)}${botaoContaCemig(f)}</div>`; }).join('')}</details>`).join('')}`
       : `<p class="ok">${ic('checkc')} Nenhuma conta Cemig atrasada.</p>`}
     ${(()=>{ const ret = todas.filter(f => !cemigPaga(f) && f.situacaoCemig==='retida'); return ret.length ? `<p class="muted small">${ret.length} conta${ret.length>1?'s':''} retida${ret.length>1?'s':''} na Cemig (${brl(r2(ret.reduce((s,f)=>s+(f.cemig.total||0),0)))}), ainda sem liberação para pagar.</p>` : ''; })()}
   </section>
@@ -1377,7 +1399,7 @@ function historicoBusca(todas, de, ate){
     ${meses.map(m => { const doMes = fs.filter(f=>f.competencia===m);
       return `<div class="hist-mes"><h4>${compLabel(m)}</h4>${doMes.map(f => { const c = S.clientes[f.clienteId]||{};
         return `<div class="venc-item"><span class="quem"><b>${esc(c.nome)}</b><small>Seltec: ${f.calc?.faltaCompras?'aguardando as notinhas do mês (Lançar compras)':f.calc?.tipo==='so_cemig'?'sem cobrança':`${brl(f.calc?.valorAPagar)} · ${STATUS[estaVencida(f)?'vencida':f.status]?.[0]||f.status} · vence ${isoParaBR(f.vencimento)}`}<br>Cemig: ${brl(f.cemig?.total)} · vence ${isoParaBR(f.cemig?.vencimento)} · paga por ${esc(quemPagaCemig(f))}${cemigPaga(f)?' · paga':cemigAtrasada(f)?' · <b class="neg">atrasada</b>':f.situacaoCemig&&SIT_CEMIG[f.situacaoCemig]?' · '+SIT_CEMIG[f.situacaoCemig]:''}${f.pdfLink?` · <a href="${esc(f.pdfLink)}" target="_blank" rel="noopener">PDF</a>`:''}</small></span>
-          <span class="col-bot">${botaoRec(f)}${f.cemig?.total>0?botaoCem(f):''}</span></div>`; }).join('')}</div>`; }).join('') || '<p class="muted">Nada encontrado no período.</p>'}
+          <span class="col-bot">${botaoRec(f)}${f.cemig?.total>0?botaoCem(f)+botaoContaCemig(f):''}</span></div>`; }).join('')}</div>`; }).join('') || '<p class="muted">Nada encontrado no período.</p>'}
   </section>`;
 }
 
@@ -1587,7 +1609,7 @@ async function montarPdf(fatura, cli, cemigBytes){
   return await gerarPdfFatura({cfg:S.cfg, cli, fatura, historico, cemigBytes, logoBytes: await bytesLogo()});
 }
 async function bytesDoPdf(f){
-  if (f.calc?.tipo === 'so_cemig'){ if (S.pdfMem.has('cemig_'+f.id)) return S.pdfMem.get('cemig_'+f.id); if (f.cemigPdfId) return await lerAsset(f.cemigPdfId); return null; }
+  if (f.calc?.tipo === 'so_cemig') return await obterPdfConta(f).catch(() => null);
   if (S.pdfMem.has(f.id)) return S.pdfMem.get(f.id);
   if (f.pdfId){ const b = await lerAsset(f.pdfId); if (b) return b; }
   return null;
@@ -1669,7 +1691,7 @@ function telaFaturas(v){
       ${f.conferenciaGrok ? `<div class="mini ${f.conferenciaGrok.confere?'desc-extra':'neg'}">${ic(f.conferenciaGrok.confere?'checkc':'alerta')} ${f.conferenciaGrok.confere?'Confere com a fatura do Grok':`Fatura do Grok: ${brl(f.conferenciaGrok.valorGrok)}${f.conferenciaGrok.descontoGrok!=null?` (${fmtN(f.conferenciaGrok.descontoGrok,0)}%)`:''}, diferença de ${brl(f.conferenciaGrok.diferenca)}`}</div>`:''}
       <div class="mini">${fmtN(c.kwh)} kWh compensados · conta Cemig ${brl(f.cemig?.total)} (vence ${isoParaBR(f.cemig?.vencimento)}, paga por ${esc(quemPagaCemig(f))}) ${c.tipo==='venda'?`· economia do cliente ${brl(c.economia)}`:c.tipo==='permuta'?`· utilizado ${brl(c.utilizado)} de ${c.base==='kwh'?fmtN(c.limite)+' kWh':brl(c.limite)}`:''}</div>
       <div class="acoes">
-        <button class="btn" data-pdf="${f.id}">${ic('baixar')} ${c.tipo==='so_cemig'?'Conta Cemig':'Baixar PDF'}</button>${c.tipo==='so_cemig'?'':linkWhats(f)}
+        <button class="btn" data-pdf="${f.id}">${ic('baixar')} ${c.tipo==='so_cemig'?'Conta Cemig':'Baixar PDF'}</button>${c.tipo==='so_cemig'?'':linkWhats(f)+(temContaCemig(f)?`<button class="btn sec" data-pdfcem="${f.id}">${ic('baixar')} Conta Cemig</button>`:'')}
         ${botaoRec(f)}${f.cemig?.total>0?botaoCem(f):''}
         ${c.tipo==='so_cemig' ? '' : `<select data-st="${f.id}">${['gerada','enviada','paga','cancelada'].map(k=>`<option value="${k}" ${k===f.status?'selected':''}>${STATUS[k][0]}</option>`).join('')}</select>`}
         ${c.tipo!=='so_cemig'?`<button class="btn sec" data-desc="${f.id}">${c.tipo==='permuta'?(c.usaCompras?'Lançar compras':'Ajustes'):'Desconto'}</button>`:''}
