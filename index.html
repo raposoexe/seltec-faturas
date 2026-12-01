@@ -342,6 +342,11 @@ function lerContaCemig(paginas){
   const saldo = txt.match(/SALDO ATUAL DE GERA[ÇC][ÃA]O:\s*([\d.]+,\d+)/i);
   r.saldoGeracao = saldo ? num(saldo[1]) : null;
   if (!r.kwhCompensado) r.avisos.push('Nenhuma energia compensada nesta conta.');
+  // Código de barras: sem ele a conta está retida pela Cemig (baixo valor) e o valor vai somado na próxima conta
+  const barras = txt.match(/\b\d{11}-\d\s*\|?\s*\d{11}-\d\s*\|?\s*\d{11}-\d\s*\|?\s*\d{11}-\d\b/);
+  r.codigoBarras = barras ? barras[0].replace(/\s*\|\s*/g,' ') : '';
+  r.retida = !r.codigoBarras && /somado\s+(à|a)\s+pr[oó]xima\s+conta|faturas-de-baixo-valor|\*\*\/\*\*\/\*\*\*\*/i.test(txt);
+  if (r.retida) r.avisos.push('Conta retida pela Cemig (sem código de barras): o valor vai somado na próxima conta.');
   return r;
 }
 
@@ -1001,7 +1006,7 @@ async function iniciar(){
 function assinarDados(db){
   S.db = db; S.modo = 'online';
   const timer = setTimeout(() => { if (!S.carregado.c || !S.carregado.f){ S.aviso = 'Os dados ainda não chegaram. Verifique a conexão.'; render(); } }, 10000);
-  const pronto = () => { if (S.carregado.c && S.carregado.f){ clearTimeout(timer); S.aviso=''; } };
+  const pronto = () => { if (S.carregado.c && S.carregado.f){ clearTimeout(timer); S.aviso=''; setTimeout(conferirRetidas, 4000); } };
   const erro = e => { clearTimeout(timer); S.aviso = 'Não foi possível ler os dados (' + (e.code||e.message) + ').'; render(); };
   db.collection('clientes').onSnapshot(s => { S.clientes = Object.fromEntries(s.docs.map(d=>[d.id,{...d.data(), id:d.id}])); S.carregado.c=true; pronto(); atualizar(); }, erro);
   db.collection('faturas').onSnapshot(s => { S.faturas = Object.fromEntries(s.docs.map(d=>[d.id,{...d.data(), id:d.id}])); S.carregado.f=true; pronto(); atualizar(); }, erro);
@@ -1018,7 +1023,7 @@ function modoLocal(){
   try { d = JSON.parse(localStorage.getItem('seltec-proto') || 'null'); } catch(e){}
   if (d){ S.clientes=d.clientes||{}; S.faturas=d.faturas||{}; S.cfg={...CFG_PADRAO,...(d.cfg||{})}; S.contasCemig=d.contasCemig||{}; S.reembolsos=d.reembolsos||{}; S.reembolsoLotes=d.reembolsoLotes||{}; S.energia=d.energia||{}; }
   else if (SN){ S.clientes = SN.clientes||{}; S.faturas = SN.faturas||{}; S.cfg = {...CFG_PADRAO, ...(SN.cfg||{})}; S.contasCemig = SN.contasCemig||{}; S.reembolsos = SN.reembolsos||{}; S.reembolsoLotes = SN.reembolsoLotes||{}; S.energia = SN.energia||{}; salvarLocal(); }
-  S.carregado = {c:true,f:true,g:true}; render();
+  S.carregado = {c:true,f:true,g:true}; render(); setTimeout(conferirRetidas, 4000);
 }
 // Re-desenha só telas de consulta, para não apagar o que a pessoa está digitando
 function atualizar(){ const r = rota(); if (!['nova','config'].includes(r) && $('#modal').hidden) render(); else desenharTopo(); }
@@ -1134,8 +1139,13 @@ const cemigPaga = f => !!f.cemigPagaEm;
 const limpaPagador = s => String(s||'').replace(/\[A DEFINIR[^\]]*\]/i,'A definir').replace(/\s*\(.*?\)\s*/g,' ').trim();
 const quemPagaCemig = f => { const cad = limpaPagador(S.clientes[f.clienteId]?.pagadorCemig), pl = limpaPagador(f.pagadorPlanilha);
   const p = cad && !/a definir/i.test(cad) ? cad : (pl || cad); return p ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase().replace(/\bseltec\b/,'Seltec') : 'Não informado'; };
-const SIT_CEMIG = {retida:'Retida na Cemig', debito_automatico:'Débito automático', processando:'Em processamento', confirmar:'Confirmar pagamento'};
-const cemigEmAberto = f => !cemigPaga(f) && (f.cemig?.total||0) > 0 && !['retida','debito_automatico','processando'].includes(f.situacaoCemig);
+const SIT_CEMIG = {retida:'Retida (soma na próxima conta)', somada:'Somada na conta seguinte', debito_automatico:'Débito automático', processando:'Em processamento', confirmar:'Confirmar pagamento'};
+// Conta sem código de barras = retida pela Cemig (valor baixo): o valor vai para a próxima conta. Quando a próxima conta chega, ela já foi "somada".
+const contaRetida = f => !!(f.cemigRetida ?? f.cemig?.retida);
+const temContaPosterior = f => Object.values(S.faturas).some(g => g.clienteId === f.clienteId && g.competencia > f.competencia && (g.cemig?.total||0) > 0)
+  || Object.values(S.contasCemig||{}).some(c => c.clienteId === f.clienteId && c.competencia > f.competencia && (c.valor||0) > 0);
+const sitCemig = f => { const s = f.situacaoCemig || (contaRetida(f) ? 'retida' : ''); return s === 'retida' && temContaPosterior(f) ? 'somada' : s; };
+const cemigEmAberto = f => !cemigPaga(f) && (f.cemig?.total||0) > 0 && !['retida','somada','debito_automatico','processando'].includes(sitCemig(f));
 const cemigAtrasada = f => cemigEmAberto(f) && f.cemig?.vencimento && f.cemig.vencimento < hojeISO();
 // Contas Cemig vindas da planilha, sem repetir as que já viraram fatura na plataforma
 function contasComoFaturas(){
@@ -1175,8 +1185,8 @@ const botaoRec = f => !ehCobravel(f) ? '' : f.status === 'paga'
   ? `<button class="mini-btn feito" data-rec="${f.id}" data-desf="1" title="Toque para desfazer">${ic('check')} Recebido</button>`
   : `<button class="mini-btn" data-rec="${f.id}">Marcar recebido</button>`;
 const acharConta = id => S.faturas[id] || contasComoFaturas().find(f => f.id === id);
-const botaoCem = f => (!cemigPaga(f) && ['retida','processando'].includes(f.situacaoCemig))
-  ? `<span class="chip cinza" title="A Cemig ainda não liberou esta conta para pagamento">${SIT_CEMIG[f.situacaoCemig]}</span>`
+const botaoCem = f => (!cemigPaga(f) && ['retida','somada','processando'].includes(sitCemig(f)))
+  ? `<span class="chip cinza" title="${sitCemig(f)==='processando'?'A Cemig ainda não liberou esta conta para pagamento':'Conta sem código de barras: a Cemig soma este valor na próxima conta (ou dá para pagar pelo Pix da própria conta)'}">${SIT_CEMIG[sitCemig(f)]}</span>`
   : cemigPaga(f)
   ? `<button class="mini-btn feito" data-cem="${f.id}" data-desf="1" title="Toque para desfazer">${ic('check')} Cemig paga</button>`
   : `<button class="mini-btn" data-cem="${f.id}">Cemig paga</button>`;
@@ -1200,6 +1210,24 @@ async function baixarContaCemig(f){
     return;
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; document.body.appendChild(a); a.click(); setTimeout(()=>a.remove(), 500);
+}
+// Confere, uma vez por abertura, as contas Cemig em aberto dos últimos meses que ainda não foram olhadas:
+// sem código de barras = retida (o valor vai somado na próxima conta). As contas novas já chegam conferidas pela rotina.
+async function conferirRetidas(){
+  if (S.conferiuRetidas) return; S.conferiuRetidas = true;
+  const desde = somaMes(hojeISO().slice(0,7), -3);
+  const lista = Object.values(S.faturas).filter(f => (f.cemig?.total||0) > 0 && !cemigPaga(f) && f.cemigRetida === undefined && f.cemig?.retida === undefined
+    && (f.competencia||'') >= desde && fontePdfConta(f) !== 'sem');
+  let ret = 0;
+  for (const f of lista){
+    try {
+      const b = await obterPdfConta(f); if (!b) continue;
+      const r = lerContaCemig(await extrairLinhasPdf(new Uint8Array(b)));
+      await gravarFatura({...S.faturas[f.id], cemigRetida: !!r.retida, cemigCodigoBarras: r.codigoBarras || ''});
+      if (r.retida) ret++;
+    } catch(e){}
+  }
+  if (ret){ toast(`${ret} conta${ret>1?'s':''} da Cemig sem código de barras: marcada${ret>1?'s':''} como retida${ret>1?'s':''}`); render(); }
 }
 function ligarBotoesPagamento(raiz){
   $$('[data-pdfcem]', raiz).forEach(b => b.onclick = async e => { e.stopPropagation(); b.disabled = true; await baixarContaCemig(acharConta(b.dataset.pdfcem)); b.disabled = false; });
@@ -1280,12 +1308,12 @@ function telaPainel(v){
   const itensVenc = [];
   todas.forEach(f => {
     if (ehCobravel(f) && (f.vencimento||'').startsWith(mv)) itensVenc.push({dia:f.vencimento, tipo:'rec', f, valor:f.calc.valorAPagar});
-    if (f.cemig?.total > 0 && (f.cemig.vencimento||'').startsWith(mv) && f.situacaoCemig !== 'retida') itensVenc.push({dia:f.cemig.vencimento, tipo:'cem', f, valor:f.cemig.total});
+    if (f.cemig?.total > 0 && (f.cemig.vencimento||'').startsWith(mv)) itensVenc.push({dia:f.cemig.vencimento, tipo:'cem', f, valor:f.cemig.total});
   });
   const hoje = hojeISO();
   // filtros do quadro de vencimentos
   const vTipo = P.vTipo || 'tudo', vSit = P.vSit || 'todas', vPag = P.vPag || '';
-  const okItem = i => i.tipo==='rec' ? i.f.status==='paga' : cemigPaga(i.f);
+  const okItem = i => i.tipo==='rec' ? i.f.status==='paga' : (cemigPaga(i.f) || ['retida','somada','debito_automatico'].includes(sitCemig(i.f)));
   const pagadoresVenc = [...new Set(itensVenc.filter(i=>i.tipo==='cem').map(i=>quemPagaCemig(i.f)))].sort();
   const itensFiltrados = itensVenc.filter(i => (vTipo==='tudo' || i.tipo===vTipo)
     && (vSit==='todas' || (vSit==='abertas' && !okItem(i)) || (vSit==='pagas' && okItem(i)) || (vSit==='atrasadas' && !okItem(i) && i.dia < hoje))
@@ -1338,7 +1366,7 @@ function telaPainel(v){
       ${Object.entries(atrasPorPag).sort((a,b)=>b[1].length-a[1].length).map(([pg, arr]) => `<details ${Object.keys(atrasPorPag).length<=3?'open':''}><summary><b>${esc(pg)}</b> · ${arr.length} conta${arr.length>1?'s':''} · ${brl(r2(arr.reduce((s,f)=>s+f.cemig.total,0)))}</summary>
         ${arr.map(f => { const c = S.clientes[f.clienteId]||{}; return `<div class="venc-item atrasado"><span class="quem"><b>${esc(c.nome||'?')}</b><small>${compLabel(f.competencia)} · venceu ${isoParaBR(f.cemig.vencimento)} (há ${dias(f.cemig.vencimento)} dias)${f.ccId && S.contasCemig[f.ccId]?.consultaEm ? ` · última conferência no portal ${esc(S.contasCemig[f.ccId].consultaEm.slice(0,5))}` : ''}</small></span><span class="v">${brl(f.cemig.total)}</span>${botaoCem(f)}${botaoContaCemig(f)}</div>`; }).join('')}</details>`).join('')}`
       : `<p class="ok">${ic('checkc')} Nenhuma conta Cemig atrasada.</p>`}
-    ${(()=>{ const ret = todas.filter(f => !cemigPaga(f) && f.situacaoCemig==='retida'); return ret.length ? `<p class="muted small">${ret.length} conta${ret.length>1?'s':''} retida${ret.length>1?'s':''} na Cemig (${brl(r2(ret.reduce((s,f)=>s+(f.cemig.total||0),0)))}), ainda sem liberação para pagar.</p>` : ''; })()}
+    ${(()=>{ const ret = todas.filter(f => !cemigPaga(f) && sitCemig(f)==='retida'); return ret.length ? `<p class="muted small">${ret.length} conta${ret.length>1?'s':''} retida${ret.length>1?'s':''} na Cemig (${brl(r2(ret.reduce((s,f)=>s+(f.cemig.total||0),0)))}), sem código de barras: a Cemig soma o valor na próxima conta.</p>` : ''; })()}
   </section>
   <section class="card"><h2>Clientes devendo à Seltec <span class="n">${devedores.length}</span></h2>
     ${devedores.length ? `<ul class="lista">${devedores.map(d => { const c = S.clientes[d.id]||{};
@@ -1398,7 +1426,7 @@ function historicoBusca(todas, de, ate){
     <p class="small">${clientes.length} cliente${clientes.length!==1?'s':''} · ${fs.length} conta${fs.length!==1?'s':''} · faturas Seltec ${brl(totSel)} · contas Cemig ${brl(totCem)}</p>
     ${meses.map(m => { const doMes = fs.filter(f=>f.competencia===m);
       return `<div class="hist-mes"><h4>${compLabel(m)}</h4>${doMes.map(f => { const c = S.clientes[f.clienteId]||{};
-        return `<div class="venc-item"><span class="quem"><b>${esc(c.nome)}</b><small>Seltec: ${f.calc?.faltaCompras?'aguardando as notinhas do mês (Lançar compras)':f.calc?.tipo==='so_cemig'?'sem cobrança':`${brl(f.calc?.valorAPagar)} · ${STATUS[estaVencida(f)?'vencida':f.status]?.[0]||f.status} · vence ${isoParaBR(f.vencimento)}`}<br>Cemig: ${brl(f.cemig?.total)} · vence ${isoParaBR(f.cemig?.vencimento)} · paga por ${esc(quemPagaCemig(f))}${cemigPaga(f)?' · paga':cemigAtrasada(f)?' · <b class="neg">atrasada</b>':f.situacaoCemig&&SIT_CEMIG[f.situacaoCemig]?' · '+SIT_CEMIG[f.situacaoCemig]:''}${f.pdfLink?` · <a href="${esc(f.pdfLink)}" target="_blank" rel="noopener">PDF</a>`:''}</small></span>
+        return `<div class="venc-item"><span class="quem"><b>${esc(c.nome)}</b><small>Seltec: ${f.calc?.faltaCompras?'aguardando as notinhas do mês (Lançar compras)':f.calc?.tipo==='so_cemig'?'sem cobrança':`${brl(f.calc?.valorAPagar)} · ${STATUS[estaVencida(f)?'vencida':f.status]?.[0]||f.status} · vence ${isoParaBR(f.vencimento)}`}<br>Cemig: ${brl(f.cemig?.total)} · vence ${isoParaBR(f.cemig?.vencimento)} · paga por ${esc(quemPagaCemig(f))}${cemigPaga(f)?' · paga':cemigAtrasada(f)?' · <b class="neg">atrasada</b>':f.sitCemig(f)&&SIT_CEMIG[sitCemig(f)]?' · '+SIT_CEMIG[sitCemig(f)]:''}${f.pdfLink?` · <a href="${esc(f.pdfLink)}" target="_blank" rel="noopener">PDF</a>`:''}</small></span>
           <span class="col-bot">${botaoRec(f)}${f.cemig?.total>0?botaoCem(f)+botaoContaCemig(f):''}</span></div>`; }).join('')}</div>`; }).join('') || '<p class="muted">Nada encontrado no período.</p>'}
   </section>`;
 }
@@ -1854,7 +1882,7 @@ function contaJaLancada(f){
 function sugestoesReembolso(){
   const desde = REEMB_DESDE();
   return todasContas().filter(f => S.clientes[f.clienteId]?.reembolsoJomar === 'sim' && f.status !== 'cancelada' && (f.cemig?.total||0) > 0
-      && (f.cemig?.vencimento||'') >= desde && !['retida','processando'].includes(f.situacaoCemig) && !contaJaLancada(f))
+      && (f.cemig?.vencimento||'') >= desde && !['retida','somada','processando'].includes(sitCemig(f)) && !contaJaLancada(f))
     .sort((a,b) => a.cemig.vencimento.localeCompare(b.cemig.vencimento));
 }
 const itemDeConta = f => ({ id:novoIdReemb('r'), clienteId:f.clienteId, descricao:S.clientes[f.clienteId]?.nome||'', vencimento:f.cemig.vencimento,
