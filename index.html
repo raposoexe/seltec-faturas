@@ -1191,7 +1191,10 @@ const botaoCem = f => (!cemigPaga(f) && ['retida','somada','processando'].includ
   ? `<button class="mini-btn feito" data-cem="${f.id}" data-desf="1" title="Toque para desfazer">${ic('check')} Cemig paga</button>`
   : `<button class="mini-btn" data-cem="${f.id}">Cemig paga</button>`;
 // Conta da Cemig (o boleto): do PDF guardado, do Drive ou do link da planilha
-const temContaCemig = f => !!f && (fontePdfConta(f) !== 'sem' || !!f.pdfLink);
+const temContaCemig = f => { if (!f) return false; const s = fontePdfConta(f);
+  if (s === 'ok' || s === 'drive' || f.pdfLink) return true;
+  if (s === 'pasta'){ if (!S.listaPastaCemig){ setTimeout(carregarPastaCemig, 0); return false; } return !!candidatoPasta(f); }
+  return false; };
 const botaoContaCemig = f => temContaCemig(f) ? `<button class="mini-btn" data-pdfcem="${f.id}" title="Baixar a conta (boleto) da Cemig">${ic('baixar')} Conta Cemig</button>` : '';
 async function baixarContaCemig(f){
   if (!f) return;
@@ -2010,6 +2013,19 @@ function fontePdfConta(f){
   if (S.mcp && dcfg().pastaCemig?.id) return 'pasta';
   return 'sem';
 }
+// PDF da conta na pasta do Drive, pelo número da instalação/UC e o mês. Só procura na lista já carregada.
+function candidatoPasta(f){
+  if (!S.listaPastaCemig) return null;
+  const c = S.clientes[f.clienteId] || {}, chaves = [soDigitos(c.instalacao), soDigitos(c.uc)].filter(x => x && x.length >= 7);
+  const cand = S.listaPastaCemig.filter(a => !/seltec/i.test(a.title||'') && chaves.some(k => soDigitos(a.title).includes(k)));
+  return cand.find(a => f.competencia && (a.title||'').includes(f.competencia)) || null;
+}
+async function carregarPastaCemig(){
+  if (S.listaPastaCemig || S.carregandoPasta || !S.mcp || !dcfg().pastaCemig?.id) return;
+  S.carregandoPasta = true;
+  S.listaPastaCemig = await listarPdfsDrive(dcfg().pastaCemig.id).catch(() => []);
+  S.carregandoPasta = false; render();
+}
 async function obterPdfConta(f){
   if (S.pdfMem.has('cemig_'+f.id)) return S.pdfMem.get('cemig_'+f.id);
   if (f.cemigPdfId){ const b = await lerAsset(f.cemigPdfId); if (b) return b; }
@@ -2017,10 +2033,7 @@ async function obterPdfConta(f){
   const ids = [f.driveCemigId, idDriveDeLink(f.pdfLink)].filter(Boolean);
   if (!ids.length && dcfg().pastaCemig?.id){
     if (!S.listaPastaCemig) S.listaPastaCemig = await listarPdfsDrive(dcfg().pastaCemig.id).catch(() => []);
-    const c = S.clientes[f.clienteId] || {}, chaves = [soDigitos(c.instalacao), soDigitos(c.uc)].filter(x => x && x.length >= 7);
-    const cand = S.listaPastaCemig.filter(a => !/seltec/i.test(a.title||'') && chaves.some(k => soDigitos(a.title).includes(k)));
-    const ach = cand.find(a => f.competencia && (a.title||'').includes(f.competencia)) || cand[0];
-    if (ach) ids.push(ach.id);
+    const ach = candidatoPasta(f); if (ach) ids.push(ach.id);
   }
   for (const id of ids){ try { const b = await baixarDrive(id); S.pdfMem.set('cemig_'+f.id, b); return b; } catch(e){} }
   return null;
