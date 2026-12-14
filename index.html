@@ -345,6 +345,10 @@ function lerContaCemig(paginas){
   const saldo = txt.match(/SALDO ATUAL DE GERA[ÇC][ÃA]O:\s*([\d.]+,\d+)/i);
   r.saldoGeracao = saldo ? num(saldo[1]) : null;
   if (!r.kwhCompensado) r.avisos.push('Nenhuma energia compensada nesta conta.');
+  // Histórico de consumo (mês | kWh | ...), usado na regra da Padaria (consumo do mês anterior)
+  const MES3 = {JAN:'01',FEV:'02',MAR:'03',ABR:'04',MAI:'05',JUN:'06',JUL:'07',AGO:'08',SET:'09',OUT:'10',NOV:'11',DEZ:'12'};
+  r.historico = linhas.map(l => l.match(/^(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\/(\d{2})\s*\|\s*([\d.]+)\s*\|/)).filter(Boolean)
+    .map(m => ({mes: `20${m[2]}-${MES3[m[1]]}`, kwh: num(m[3])}));
   // Código de barras: sem ele a conta está retida pela Cemig (baixo valor) e o valor vai somado na próxima conta
   const barras = txt.match(/\b\d{11}-\d\s*\|?\s*\d{11}-\d\s*\|?\s*\d{11}-\d\s*\|?\s*\d{11}-\d\b/);
   r.codigoBarras = barras ? barras[0].replace(/\s*\|\s*/g,' ') : '';
@@ -406,7 +410,8 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
   const p = cli.permuta || {};
   const desc = (cli.desconto ?? 30) / 100;
   const tarifa = ajuste.tarifa ?? cemig.tarifa ?? 0;
-  const kwh = ajuste.kwhCompensado ?? cemig.kwhCompensado ?? 0;
+  const kwhHist = p.kwhHistoricoAnterior ? (cemig.historico||[]).find(h => h.mes === (([y,m]) => m>1 ? `${y}-${String(m-1).padStart(2,'0')}` : `${y-1}-12`)((cemig.competencia||'0-1').split('-').map(Number)))?.kwh : null;
+  const kwh = ajuste.kwhCompensado ?? kwhHist ?? cemig.kwhCompensado ?? 0;
   const tarifaUsada = p.valoracao === 'desconto' ? Math.round(tarifa*(1-desc)*1e9)/1e9 : tarifa;
   const valorEnergia = r2(kwh * tarifaUsada);
   const taxas = p.incluirTaxas === false ? 0 : (ajuste.taxas ?? cemig.taxas ?? 0);
