@@ -214,6 +214,7 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .filtros-venc{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 4px}.filtros-venc select,.filtros-venc input{min-height:40px}
 .credito-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;background:#f3f8ea;border:1px solid #cfe3b0;border-radius:12px;padding:12px 14px;margin:10px 0}.credito-box span{font-size:13px;color:#4d6b1f}.credito-box b{font-size:20px}.credito-box small{flex-basis:100%;color:#57534e}.credito-box .btn{margin-left:auto}
 #modal .card.larga{max-width:920px;width:96vw}.vc-paginas{max-height:72vh;overflow:auto;margin-top:10px;background:#e7e5e4;border-radius:10px;padding:8px}.vc-paginas canvas{width:100%;height:auto;display:block;margin:0 auto 8px;background:#fff;box-shadow:0 1px 4px #0002}.uc-linha{color:#78716c;font-size:12px}
+.card.fat.resolvida{background:#eef8e6;border-color:#bfdda0}.faixa-resolvida{display:flex;align-items:center;gap:6px;color:#3f6a1a;font-weight:600;font-size:13px;margin:-2px 0 8px}.btn.ok{background:#5e9a23;border-color:#5e9a23;color:#fff}
 </style>
 </head>
 <body>
@@ -1836,7 +1837,8 @@ function telaFaturas(v){
     <select id="fSt"><option value="">Todos os status</option>${['gerada','enviada','paga','vencida','sem_cobranca','cancelada'].map(k=>`<option value="${k}" ${k===S.filtroStatus?'selected':''}>${STATUS[k][0]}</option>`).join('')}</select></div></div>
   <div class="dica">Para enviar: toque em <b>Baixar PDF</b> e depois em <b>WhatsApp</b>. A mensagem já vai pronta com valor, vencimento e Pix; no WhatsApp, anexe o PDF baixado.</div>
   ${fs.length ? fs.map(f => { const cli = S.clientes[f.clienteId]||{}; const c = f.calc||{}; return `
-    <div class="card fat">
+    <div class="card fat${f.resolvido?' resolvida':''}">
+      ${f.resolvido?`<div class="faixa-resolvida">${ic('checkc')} Resolvido${f.resolvidoEm?' em '+new Date(f.resolvidoEm).toLocaleDateString('pt-BR'):''}: não precisa olhar mais</div>`:''}
       <div class="lin"><div><b>${esc(cli.nome||'Cliente removido')}</b><small class="uc-linha">UC ${esc(cli.uc||f.cemig?.uc||'—')} · instalação ${esc(cli.instalacao||'—')}</small><small>${compLabel(f.competencia)} · ${c.tipo==='permuta'?'Permuta':c.tipo==='so_cemig'?'Só conta Cemig':'Venda'}${f.origem==='rotina'?' · automática':''}${c.tipo==='so_cemig'?'':` · vence ${isoParaBR(f.vencimento)}`}</small></div>
       <div class="val">${c.faltaCompras?'<small>aguardando notinhas</small>':brl(c.valorAPagar)}${c.faltaCompras?'':chip(estaVencida(f)?'vencida':f.status)}</div></div>
       ${(f.descontosAplicados||[]).length && (f.ajuste?.desconto!=null || f.ajuste?.outrosDescontos || f.ajuste?.descontoCobranca || f.ajuste?.contaInteira!=null || f.ajuste?.compras) ? `<div class="mini desc-extra">${ic('check')} ${esc(f.descontosAplicados[f.descontosAplicados.length-1].descricao)}</div>`:''}
@@ -1849,12 +1851,16 @@ function telaFaturas(v){
         ${c.tipo==='so_cemig' ? '' : `<select data-st="${f.id}">${['gerada','enviada','paga','cancelada'].map(k=>`<option value="${k}" ${k===f.status?'selected':''}>${STATUS[k][0]}</option>`).join('')}</select>`}
         ${c.tipo!=='so_cemig'?`<button class="btn sec" data-desc="${f.id}">${c.tipo==='permuta'?(c.usaCompras?'Lançar compras':'Ajustes'):'Desconto'}</button>`:''}
         <button class="btn sec" data-det="${f.id}">Detalhes</button>
+        <button class="btn ${f.resolvido?'sec':'ok'}" data-resolv="${f.id}">${ic('checkc')} ${f.resolvido?'Desmarcar resolvido':'Resolvido'}</button>
       </div></div>`; }).join('') : '<div class="vazio">Nenhuma fatura ainda. Gere a primeira em <a href="#nova">Nova fatura</a>.</div>'}`;
   $('#fComp').onchange = e => { S.compF = e.target.value; render(); };
   $('#fSt').onchange = e => { S.filtroStatus = e.target.value; render(); };
   $$('[data-pdf]', v).forEach(b => b.onclick = () => baixarPdf(S.faturas[b.dataset.pdf]));
   $$('[data-st]', v).forEach(s => s.onchange = () => mudarStatus(S.faturas[s.dataset.st], s.value));
   $$('[data-det]', v).forEach(b => b.onclick = () => detalheFatura(S.faturas[b.dataset.det]));
+  $$('[data-resolv]', v).forEach(b => b.onclick = async () => { const f = S.faturas[b.dataset.resolv];
+    await gravarFatura({...f, resolvido: !f.resolvido, resolvidoEm: f.resolvido ? null : new Date().toISOString()});
+    toast(f.resolvido ? 'Voltou para acompanhar' : 'Marcada como resolvida'); render(); });
   ligarBotoesPagamento(v);
   $$('[data-desc]', v).forEach(b => b.onclick = () => aplicarDesconto(S.faturas[b.dataset.desc]));
   $$('[data-whats]', v).forEach(a => a.addEventListener('click', () => { const f = S.faturas[a.dataset.whats]; if (f.status==='gerada') setTimeout(()=>mudarStatus(f,'enviada'), 600); }));
