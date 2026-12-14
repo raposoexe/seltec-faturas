@@ -412,6 +412,7 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
   const tarifa = ajuste.tarifa ?? cemig.tarifa ?? 0;
   const kwhHist = p.kwhHistoricoAnterior ? (cemig.historico||[]).find(h => h.mes === (([y,m]) => m>1 ? `${y}-${String(m-1).padStart(2,'0')}` : `${y-1}-12`)((cemig.competencia||'0-1').split('-').map(Number)))?.kwh : null;
   const kwh = ajuste.kwhCompensado ?? kwhHist ?? cemig.kwhCompensado ?? 0;
+  const mesRef = kwhHist != null && ajuste.kwhCompensado == null ? (([y,m]) => m>1 ? `${y}-${String(m-1).padStart(2,'0')}` : `${y-1}-12`)((cemig.competencia||'0-1').split('-').map(Number)) : null;
   const tarifaUsada = p.valoracao === 'desconto' ? Math.round(tarifa*(1-desc)*1e9)/1e9 : tarifa;
   const valorEnergia = r2(kwh * tarifaUsada);
   const taxas = p.incluirTaxas === false ? 0 : (ajuste.taxas ?? cemig.taxas ?? 0);
@@ -488,7 +489,7 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
   const pagaria = r2(kwh * tarifa + (cemig.taxas||0));
   return { tipo:'permuta', valorAntesExtra, outros: ajuste.outrosDescontos || 0, descontoCobranca: ajuste.descontoCobranca || 0, base: p.base || 'reais', apuracao: p.apuracao || 'mensal', valoracao: p.valoracao || 'cheia',
            tarifa, tarifaUsada, kwh, valorEnergia, taxas, contaCemig, utilizado, limite: limiteMedida, usoMedida,
-           saldoMes, saldoAcum, ciclo, banco, excedente, grupo: p.grupo || '', usadoGrupo, regraPropria: !!(p.formulaUso || p.formulaCobranca), limiteTotal, semCobranca: !!p.semCobranca, descontoExcedente: Number(p.descontoExcedente)||0,
+           saldoMes, saldoAcum, ciclo, banco, mesRef, excedente, grupo: p.grupo || '', usadoGrupo, regraPropria: !!(p.formulaUso || p.formulaCobranca), limiteTotal, semCobranca: !!p.semCobranca, descontoExcedente: Number(p.descontoExcedente)||0,
            compras: Number(ajuste.compras)||0, usaCompras: !!p.abatimentoCompras, faltaCompras: !!p.abatimentoCompras && !(Number(ajuste.compras) > 0),
            valorAPagar, total: valorAPagar, pagaria, economia: r2(pagaria - valorAPagar), desconto: cli.desconto ?? 30 };
 }
@@ -588,7 +589,7 @@ async function gerarPdfFatura({cfg, cli, fatura, historico, cemigBytes, logoByte
   TR(head[4], cols[4]-6, y-12, {size:8, bold:true, color:rgb(1,1,1)});
   y -= 18;
   const linhas = ehPermuta ? [
-    ['Consumo do mês (Cemig)', fmtN(cm.consumo), '', ''],
+    (c.mesRef ? [`Consumo de ${['','jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][+c.mesRef.slice(5)]}/${c.mesRef.slice(2,4)} (histórico da conta Cemig)`, fmtN(c.kwh), '', ''] : ['Consumo do mês (Cemig)', fmtN(cm.consumo), '', '']),
     ['Energia compensada (créditos Seltec)', fmtN(c.kwh), fmtN(c.tarifaUsada, 9), brl(c.valorEnergia)],
     ['Taxas da conta Cemig*', '', '', brl(c.taxas)],
     ...(c.contaCemig ? [['Conta Cemig paga pela Seltec', '', '', brl(c.contaCemig)]] : []),
