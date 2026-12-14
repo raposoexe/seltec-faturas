@@ -212,6 +212,7 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .sel-mes{display:flex;gap:6px;align-items:center;flex-wrap:nowrap}.sel-mes select{width:auto;min-height:40px}.sel-mes .mini-btn{min-width:40px;min-height:40px;font-size:18px}
 @media (max-width:620px){.cena-num{display:none}}
 .filtros-venc{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 4px}.filtros-venc select,.filtros-venc input{min-height:40px}
+.credito-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;background:#f3f8ea;border:1px solid #cfe3b0;border-radius:12px;padding:12px 14px;margin:10px 0}.credito-box span{font-size:13px;color:#4d6b1f}.credito-box b{font-size:20px}.credito-box small{flex-basis:100%;color:#57534e}.credito-box .btn{margin-left:auto}
 </style>
 </head>
 <body>
@@ -432,7 +433,23 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
   if (p.formulaCobranca) valorAPagar = Math.max(0, r2(avaliarFormula(p.formulaCobranca, {...varsF, limite, utilizado, usoMedida, excedente})));
   if (p.semCobranca) valorAPagar = 0;
 
-  let ciclo = null;
+  let ciclo = null, banco = null;
+  // Banco de kWh (Lula, Thiago/Elvis): todo mês entram `limite` kWh; o que sobra fica guardado;
+  // o que passa sai primeiro do banco e só o que o banco não cobre é cobrado.
+  if (p.apuracao === 'banco'){
+    const ini = p.bancoInicio || '';
+    const ant = anteriores.filter(f => (f.competencia||'') >= ini && (f.competencia||'') < (cemig.competencia||'9999'))
+      .sort((a,b) => (a.competencia||'').localeCompare(b.competencia||''));
+    let saldo = Number(p.saldoInicialKwh) || 0;
+    for (const f of ant){ saldo += limite - (f.calc?.usoMedida || 0); if (saldo < 0) saldo = 0; }
+    const saldoAntes = r2(saldo);
+    saldo = r2(saldo + limite - usoMedida);
+    const excKwh = Math.max(0, -saldo);
+    saldoAcum = Math.max(0, saldo);
+    excedente = r2(excKwh * tarifa * (1 - desc));
+    valorAPagar = p.semCobranca ? 0 : r2(excedente * (1 - descExc));
+    banco = { saldoAntes, movimento: r2(limite - usoMedida), saldoDepois: saldoAcum, excKwh: r2(excKwh) };
+  }
   if (p.apuracao === 'acumulada'){
     // Ciclo fechado (ex.: 12 meses a partir de 2026-03): o crédito do ciclo inteiro vale desde o 1º mês,
     // e o que foi usado/cobrado antes de entrar no sistema entra por usoInicial/cobradoInicial.
@@ -464,7 +481,7 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
   const pagaria = r2(kwh * tarifa + (cemig.taxas||0));
   return { tipo:'permuta', valorAntesExtra, outros: ajuste.outrosDescontos || 0, descontoCobranca: ajuste.descontoCobranca || 0, base: p.base || 'reais', apuracao: p.apuracao || 'mensal', valoracao: p.valoracao || 'cheia',
            tarifa, tarifaUsada, kwh, valorEnergia, taxas, contaCemig, utilizado, limite: limiteMedida, usoMedida,
-           saldoMes, saldoAcum, ciclo, excedente, grupo: p.grupo || '', usadoGrupo, regraPropria: !!(p.formulaUso || p.formulaCobranca), limiteTotal, semCobranca: !!p.semCobranca, descontoExcedente: Number(p.descontoExcedente)||0,
+           saldoMes, saldoAcum, ciclo, banco, excedente, grupo: p.grupo || '', usadoGrupo, regraPropria: !!(p.formulaUso || p.formulaCobranca), limiteTotal, semCobranca: !!p.semCobranca, descontoExcedente: Number(p.descontoExcedente)||0,
            compras: Number(ajuste.compras)||0, usaCompras: !!p.abatimentoCompras, faltaCompras: !!p.abatimentoCompras && !(Number(ajuste.compras) > 0),
            valorAPagar, total: valorAPagar, pagaria, economia: r2(pagaria - valorAPagar), desconto: cli.desconto ?? 30 };
 }
@@ -577,11 +594,17 @@ async function gerarPdfFatura({cfg, cli, fatura, historico, cemigBytes, logoByte
     ...(c.descontoExcedente && !c.semCobranca ? [[`Desconto sobre o excedente (${c.descontoExcedente}%)`, '', '', '- ' + brl(r2(c.excedente*c.descontoExcedente/100))]] : []),
     ...(c.descontoCobranca ? [[`Desconto extra (${fmtN(c.descontoCobranca,2)}%)`, '', '', '- ' + brl(r2(c.valorAntesExtra*c.descontoCobranca/100))]] : []),
     ...(c.outros ? [['Outros descontos', '', '', '- ' + brl(c.outros)]] : []),
-    ...(c.compras ? [['Compras / abatimentos do mês', '', '', '- ' + brl(c.compras)]] : []),
+    ...(c.compras ? [['Compras / abatimentos do mês', '', '', '- ' + brl(c.compras)],
+      ...(c.usaCompras && Math.max(0, (c.utilizado||0) - c.compras) > c.valorAPagar + 0.005
+        ? [['Saldo após as compras', '', '', brl(Math.max(0, (c.utilizado||0) - c.compras))],
+           [`Desconto de ${Math.round((1 - c.valorAPagar / Math.max(0.01, (c.utilizado||0) - c.compras)) * 100)}%`, '', '', '- ' + brl(Math.max(0, (c.utilizado||0) - c.compras) - c.valorAPagar)]] : [])] : []),
     ...(c.ciclo ? [[`Crédito da permuta no ciclo ${c.ciclo.de} a ${c.ciclo.ate}`, '', '', c.base==='kwh'? fmtN(c.ciclo.creditoCiclo)+' kWh' : brl(c.ciclo.creditoCiclo)],
       ['Total usado no ciclo até este mês', '', '', c.base==='kwh'? fmtN(c.ciclo.usadoCiclo)+' kWh' : brl(c.ciclo.usadoCiclo)],
       ...(c.ciclo.jaCobrado ? [['Já cobrado em faturas anteriores do ciclo', '', '', '- '+brl(c.ciclo.jaCobrado)]] : [])] : []),
-    ...(c.saldoAcum !== null ? [['Saldo acumulado da permuta', '', '', c.base==='kwh'? fmtN(c.saldoAcum)+' kWh' : brl(c.saldoAcum)]] : []),
+    ...(c.banco ? [['Créditos guardados antes deste mês', '', '', fmtN(c.banco.saldoAntes)+' kWh'],
+      [c.banco.movimento >= 0 ? 'Sobra do mês (guardada)' : 'Usado dos créditos guardados', '', '', (c.banco.movimento >= 0 ? '+ ' : '- ') + fmtN(Math.abs(c.banco.movimento))+' kWh'],
+      ...(c.banco.excKwh ? [['Passou dos créditos (cobrado)', '', '', fmtN(c.banco.excKwh)+' kWh']] : [])] : []),
+    ...(c.saldoAcum !== null ? [[c.banco ? 'Créditos guardados para os próximos meses' : 'Saldo acumulado da permuta', '', '', c.base==='kwh'? fmtN(c.saldoAcum)+' kWh' : brl(c.saldoAcum)]] : []),
   ] : [
     ['Consumo do mês (Cemig)', fmtN(cm.consumo), '', ''],
     ['Energia compensada', fmtN(c.kwh), fmtN(c.tarifaDesc, 9), brl(c.valorEnergia)],
@@ -1326,7 +1349,7 @@ function telaPainel(v){
 
   v.innerHTML += `
   ${S.snapshot ? `<div class="alerta">Esta é a <b>cópia offline</b> da plataforma, com os dados de ${new Date(S.snapshot).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}. O que você mudar aqui fica só neste computador. Para levar as mudanças para a plataforma, use Ajustes → Baixar backup completo e depois, na plataforma, Ajustes → Restaurar backup.</div>` : ''}
-  <div class="cab"><h1>Painel</h1></div>
+  <div class="cab"><h1>Painel</h1><div class="acoes" style="margin:0"><button class="btn sec" id="pImp">${ic('faturas')} Contas para imprimir${(()=>{const n=contasParaImprimir(hojeISO().slice(0,7)).filter(f=>!cemigPaga(f)).length;return n?` (${n})`:''})()}</button><button class="btn sec" id="pImpLista">Escolher clientes</button></div></div>
   <div class="filtros-dash">
     <select id="dPer">${PERIODOS.map(([k,n])=>`<option value="${k}" ${k===P.periodo?'selected':''}>${n}</option>`).join('')}</select>
     ${P.periodo==='custom'?`<label class="sel">de <input type="month" id="dDe" value="${P.de}"></label><label class="sel">até <input type="month" id="dAte" value="${P.ate}"></label>`:''}
@@ -1387,6 +1410,8 @@ function telaPainel(v){
   b.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { P.busca = b.value; const pos = b.selectionStart; render(); const nb = $('#dBusca'); nb.focus(); nb.setSelectionRange(pos,pos); }, 350); };
   $('#vAnt').onclick = () => { P.mesVenc = somaMes(P.mesVenc, -1); render(); };
   $('#vProx').onclick = () => { P.mesVenc = somaMes(P.mesVenc, 1); render(); };
+  $('#pImp').onclick = () => imprimirContasJomar('lista');
+  $('#pImpLista').onclick = escolherClientesImprimir;
   $('#vHoje').onclick = () => { P.mesVenc = hojeISO().slice(0,7); render(); };
   $('#vMes').onchange = e => { if (e.target.value){ P.mesVenc = e.target.value; render(); } };
   $('#vTipo').onchange = e => { P.vTipo = e.target.value; if (P.vTipo==='rec') P.vPag=''; render(); };
@@ -1530,7 +1555,8 @@ function resumoCalc(c){
     <tr><td>Limite disponível</td><td>${c.base==='kwh'?`uso ${fmtN(c.usoMedida)} kWh`:''}</td><td>${c.base==='kwh'?fmtN(c.limite)+' kWh':brl(c.limite)}</td></tr>
     <tr><td>Excedente</td><td>${c.semCobranca?'não cobrado (só acompanhamento)':c.descontoExcedente?`desconto ${c.descontoExcedente}%`:''}</td><td>${brl(c.excedente)}</td></tr>
     ${c.ciclo?`<tr class="mut"><td>Ciclo ${c.ciclo.de} a ${c.ciclo.ate}</td><td>crédito ${c.base==='kwh'?fmtN(c.ciclo.creditoCiclo)+' kWh':brl(c.ciclo.creditoCiclo)} · usado ${c.base==='kwh'?fmtN(c.ciclo.usadoCiclo)+' kWh':brl(c.ciclo.usadoCiclo)}</td><td>${c.ciclo.jaCobrado?'já cobrado '+brl(c.ciclo.jaCobrado):''}</td></tr>`:''}
-    ${c.saldoAcum!==null?`<tr class="mut"><td>Saldo acumulado</td><td></td><td>${c.base==='kwh'?fmtN(c.saldoAcum)+' kWh':brl(c.saldoAcum)}</td></tr>`:''}
+    ${c.banco?`<tr class="mut"><td>Banco de kWh</td><td>antes ${fmtN(c.banco.saldoAntes)} · ${c.banco.movimento>=0?'+':'−'}${fmtN(Math.abs(c.banco.movimento))} no mês</td><td><b>${fmtN(c.banco.saldoDepois)} kWh</b></td></tr>`:''}
+    ${c.saldoAcum!==null && !c.banco?`<tr class="mut"><td>Saldo acumulado</td><td></td><td>${c.base==='kwh'?fmtN(c.saldoAcum)+' kWh':brl(c.saldoAcum)}</td></tr>`:''}
     <tr class="tot"><td>Valor a cobrar</td><td></td><td>${brl(c.valorAPagar)}</td></tr></table>`;
 }
 function desenharLote(){
@@ -1834,6 +1860,38 @@ function aplicarDesconto(f){
 }
 
 /* ===== Permutas ===== */
+// Banco de kWh (Lula, Thiago/Elvis): saldo guardado depois da última conta lançada
+function blocoBanco(membros, fs){
+  const p = membros[0].permuta || {}; if (p.apuracao !== 'banco') return '';
+  const ult = fs.filter(f => f.calc?.banco).sort((a,b)=>(b.competencia||'').localeCompare(a.competencia||''))[0];
+  const saldo = ult ? ult.calc.banco.saldoDepois : (Number(p.saldoInicialKwh)||0);
+  return `<div class="credito-box"><span>Créditos de kWh guardados</span><b>${fmtN(saldo)} kWh</b><small>${ult?`depois da conta de ${compCurta(ult.competencia)}`:`saldo inicial${p.bancoInicio?' em '+compCurta(p.bancoInicio):''}`} · todo mês entram ${fmtN(Number(p.limite)||0)} kWh</small></div>`;
+}
+// Crédito em serviços (Aristeu): energia fornecida pela Seltec vira crédito; cada serviço prestado abate
+function creditoServicosDe(membros, fs){
+  const dono = membros.find(m => m.creditoServicos); if (!dono) return null;
+  const cs = dono.creditoServicos, desde = cs.aPartirDe || '';
+  const energia = r2(fs.filter(f => (f.competencia||'') >= desde).reduce((s,f)=>s+(f.calc?.utilizado||0),0));
+  const servicos = dono.servicos || [], usado = r2(servicos.reduce((s,x)=>s+(Number(x.valor)||0),0));
+  return {dono, inicial: Number(cs.saldoInicial)||0, desde, energia, usado, saldo: r2((Number(cs.saldoInicial)||0) + energia - usado), servicos};
+}
+function blocoServicos(membros, fs){
+  const k = creditoServicosDe(membros, fs); if (!k) return '';
+  return `<div class="credito-box"><span>Crédito em serviços com a Seltec</span><b class="${k.saldo<0?'neg':''}">${brl(k.saldo)}</b>
+    <small>${brl(k.inicial)} até ${k.desde?compCurta(somaMes(k.desde,-1)):'o início'} + energia fornecida ${brl(k.energia)} − serviços ${brl(k.usado)}</small>
+    <button class="btn" data-serv="${k.dono.id}">${ic('mais')} Lançar serviço</button></div>
+    ${k.servicos.length?`<div class="tabwrap"><table class="tab"><thead><tr><th>Data</th><th>Serviço</th><th>Valor</th><th></th></tr></thead><tbody>${k.servicos.map((s,i)=>`<tr><td>${isoParaBR(s.data)}</td><td>${esc(s.descricao||'')}</td><td>${brl(Number(s.valor)||0)}</td><td><button class="mini-btn" data-servdel="${k.dono.id}|${i}" title="Apagar">${ic('lixo')}</button></td></tr>`).join('')}</tbody></table></div>`:''}`;
+}
+function lancarServico(c){
+  abrirModal(`<h3>Lançar serviço de ${esc(c.nome)}</h3><p class="small">O valor do serviço abate do crédito que ele tem com a Seltec.</p>
+    <div class="campos"><label class="campo">Data<input type="date" id="svD" value="${hojeISO()}"></label><label class="campo">Valor (R$)<input id="svV" inputmode="decimal"></label></div>
+    <label class="campo">Serviço realizado<input id="svT" placeholder="ex.: manutenção do ar-condicionado da loja"></label>
+    <div class="acoes"><button class="btn sec" id="svC">Cancelar</button><button class="btn" id="svS">Lançar</button></div>`);
+  $('#svC').onclick = fecharModal;
+  $('#svS').onclick = async () => { const valor = num($('#svV').value); if (!(valor > 0)) return toast('Informe o valor do serviço', 'erro');
+    await gravarCliente({...c, servicos: [...(c.servicos||[]), {data: $('#svD').value, descricao: $('#svT').value.trim(), valor, em: new Date().toISOString()}]});
+    fecharModal(); toast('Serviço lançado'); render(); };
+}
 function telaPermutas(v){
   const ps = listaClientes().filter(c=>c.tipo==='permuta');
   const grupos = {};
@@ -1858,12 +1916,17 @@ function telaPermutas(v){
         ${linhas.map(l=>`<tr><td>${compCurta(l.m)}</td><td>${fmt(l.usado)}</td><td>${fmt(l.lim)}</td><td class="${l.saldo<0?'neg':'pos'}">${fmt(l.saldo)}</td><td>${brl(l.cobrar)}</td><td>${[...new Set(l.sts)].map(chip).join(' ')}</td></tr>`).join('')}
         </tbody><tfoot><tr><td>Total</td><td>${fmt(tot('usado'))}</td><td>${fmt(tot('lim'))}</td><td class="${tot('saldo')<0?'neg':'pos'}">${fmt(tot('saldo'))}</td><td>${brl(tot('cobrar'))}</td><td></td></tr></tfoot></table></div>`
       : '<p class="muted">Nenhum mês lançado ainda.</p>'}
+      ${blocoBanco(membros, fs)}${blocoServicos(membros, fs)}
       ${p.regraTexto?`<p class="small"><b>Acordo:</b> ${esc(p.regraTexto)}</p>`:''}
       ${p.formulaUso||p.formulaCobranca?`<p class="muted small">Regra própria${p.formulaUso?` · uso = <code>${esc(p.formulaUso)}</code>`:''}${p.formulaCobranca?` · cobrança = <code>${esc(p.formulaCobranca)}</code>`:''}</p>`:''}
       ${c.testeCadastro?`<p class="small ${c.testeCadastro.ok?'ok':'neg'}">${ic(c.testeCadastro.ok?'checkc':'alerta')} Teste do cadastro em ${new Date(c.testeCadastro.em).toLocaleDateString('pt-BR')}: ${c.testeCadastro.ok?'cálculos conferidos':'havia diferença nos cálculos'}</p>`:''}
       ${c.obs?`<p class="muted small">${esc(c.obs)}</p>`:''}
     </section>`; }).join('') || '<div class="vazio">Nenhum cliente de permuta. Em <a href="#clientes">Clientes</a>, marque o tipo "Permuta" e defina as regras.</div>'}`;
   $$('[data-ed]', v).forEach(b => b.onclick = () => editarCliente(S.clientes[b.dataset.ed]));
+  $$('[data-serv]', v).forEach(b => b.onclick = () => lancarServico(S.clientes[b.dataset.serv]));
+  $$('[data-servdel]', v).forEach(b => b.onclick = async () => { const [id, i] = b.dataset.servdel.split('|'); const c = S.clientes[id];
+    if (!(await confirmar('Apagar este lançamento de serviço?', 'Apagar'))) return;
+    const servicos = (c.servicos||[]).filter((_, k) => k !== +i); await gravarCliente({...c, servicos}); render(); });
   $('#novoIA').onclick = () => cadastroIA();
 }
 
@@ -2001,6 +2064,22 @@ function registrarReembolso(){
 const reembolsoPeloPagador = (pagador, atual) => /seltec/i.test(pagador||'') ? 'sim' : (String(pagador||'').trim() ? 'nao' : (atual||''));
 const pagaJomar = (c, f) => !!c && (c.reembolsoJomar === 'sim' || /jomar/i.test(c.pagadorCemig || '') || (!c.reembolsoJomar && /jomar/i.test(f?.pagadorPlanilha || '')));
 const idDriveDeLink = l => (String(l||'').match(/\/d\/([\w-]{10,})/) || [])[1] || null;
+// Contas que só precisam ser impressas para pagamento (sem controle de fatura): clientes marcados "Imprimir todo mês"
+async function escolherClientesImprimir(){
+  const cs = Object.values(S.clientes).filter(c => !c.usina && !c.encerradaEm).sort((a,b)=>(a.nome||'').localeCompare(b.nome||'','pt-BR'));
+  abrirModal(`<h3>Contas para imprimir todo mês</h3><p class="small">Marque os clientes cuja conta Cemig a gente não controla, mas precisa imprimir para pagar.</p>
+    <div class="lista-imp">${cs.map(c=>`<label class="venc-item"><input type="checkbox" data-ic="${c.id}" ${c.imprimirConta?'checked':''}><span class="quem"><b>${esc(c.nome)}</b><small>UC ${esc(c.uc||'—')} · paga: ${esc(c.pagadorCemig||'não informado')}</small></span></label>`).join('')}</div>
+    <div class="acoes"><button class="btn sec" id="icF">Cancelar</button><button class="btn" id="icS">Salvar</button></div>`);
+  $('#icF').onclick = fecharModal;
+  $('#icS').onclick = async () => { let n = 0;
+    for (const x of $$('[data-ic]')){ const c = S.clientes[x.dataset.ic]; if (!!c.imprimirConta !== x.checked){ await gravarCliente({...c, imprimirConta: x.checked}); n++; } }
+    fecharModal(); toast(n ? 'Lista atualizada' : 'Nada mudou'); render(); };
+}
+function contasParaImprimir(mes){
+  const extras = Object.values(S.extraJomar || {});
+  return [...todasContas(), ...extras].filter(f => f.status !== 'cancelada' && (f.cemig?.total||0) > 0 && (f.cemig?.vencimento||'').startsWith(mes) && S.clientes[f.clienteId]?.imprimirConta)
+    .sort((a,b) => a.cemig.vencimento.localeCompare(b.cemig.vencimento) || (S.clientes[a.clienteId]?.nome||'').localeCompare(S.clientes[b.clienteId]?.nome||'', 'pt-BR'));
+}
 function contasDoJomar(mes){
   const extras = Object.values(S.extraJomar || {});
   return [...todasContas(), ...extras].filter(f => f.status !== 'cancelada' && (f.cemig?.total||0) > 0 && (f.cemig?.vencimento||'').startsWith(mes)
@@ -2039,23 +2118,26 @@ async function obterPdfConta(f){
   return null;
 }
 
-function imprimirContasJomar(){
-  const st = S.impJ || (S.impJ = {mes: hojeISO().slice(0,7), soAbertas: true, desmarcadas: new Set()});
+function imprimirContasJomar(modo){
+  const lista_ = modo === 'lista';
+  const fonteContas = lista_ ? contasParaImprimir : contasDoJomar;
+  const chaveSt = lista_ ? 'impL' : 'impJ';
+  const st = S[chaveSt] || (S[chaveSt] = {mes: hojeISO().slice(0,7), soAbertas: true, desmarcadas: new Set()});
   const desenhar = () => {
-    const todas = contasDoJomar(st.mes);
+    const todas = fonteContas(st.mes);
     const lista = todas.filter(f => !st.soAbertas || cemigEmAberto(f) || f.manual);
     const sel = lista.filter(f => !st.desmarcadas.has(f.id));
     const tot = r2(sel.reduce((s,f)=>s+f.cemig.total,0)), totR = r2(sel.filter(f=>S.clientes[f.clienteId]?.reembolsoJomar==='sim').reduce((s,f)=>s+f.cemig.total,0));
     const chipPdf = f => ({ok:'<span class="chip verde">PDF ok</span>', drive:'<span class="chip azul">PDF no Drive</span>', pasta:'<span class="chip amarelo">procurar no Drive</span>', sem:'<span class="chip vermelho">sem PDF</span>'})[fontePdfConta(f)];
-    abrirModal(`<h3>Contas Cemig do Jomar para imprimir</h3>
-      <p class="small">Contas dos clientes em que o Jomar paga a Cemig. O PDF sai com uma folha de resumo (lista e total) e, em cada conta, uma faixa no topo com o nome do cliente.</p>
+    abrirModal(`<h3>${lista_?'Contas Cemig para imprimir':'Contas Cemig do Jomar para imprimir'}</h3>
+      <p class="small">${lista_?'Contas da lista "Imprimir todo mês" (sem controle de fatura, só para pagamento).':'Contas dos clientes em que o Jomar paga a Cemig.'} O PDF sai com uma folha de resumo (lista e total) e, em cada conta, uma faixa no topo com o nome do cliente.</p>
       <div class="campos"><label class="campo">Vencimentos do mês<input type="month" id="ijMes" value="${st.mes}"></label>
         <label class="check" style="align-self:end"><input type="checkbox" id="ijAb" ${st.soAbertas?'checked':''}> Só as que ainda não foram pagas</label></div>
       ${lista.length ? `<div class="lista-imp">${lista.map(f => { const c = S.clientes[f.clienteId]||{}; return `<label class="venc-item"><input type="checkbox" data-ij="${esc(f.id)}" ${st.desmarcadas.has(f.id)?'':'checked'}>
         <span class="quem"><b>${esc(c.nome||f.nomeAvulso||'?')}</b><small>UC ${esc(c.uc||'—')} · vence ${isoParaBR(f.cemig.vencimento)}${c.reembolsoJomar==='sim'?' · reembolsar':''}${cemigPaga(f)?' · já paga':''}</small></span>
         <span class="v">${brl(f.cemig.total)}</span>${chipPdf(f)}</label>`; }).join('')}</div>
         <p>Selecionadas: <b>${sel.length}</b> · Total <b>${brl(tot)}</b>${totR?` · a reembolsar ao Jomar ${brl(totR)}`:''}</p>`
-        : `<p class="muted">Nenhuma conta do Jomar com vencimento em ${compLabel(st.mes)}${st.soAbertas?' em aberto':''}.</p>`}
+        : `<p class="muted">Nenhuma conta ${lista_?'da lista':'do Jomar'} com vencimento em ${compLabel(st.mes)}${st.soAbertas?' em aberto':''}.</p>`}
       ${!S.mcp ? '<p class="small">Fora do Claude a plataforma não busca PDFs no Drive: use "Adicionar PDFs" com as contas baixadas do Cemig Atende ou da pasta do Grok.</p>' : ''}
       <div class="acoes"><label class="btn sec">${ic('mais')} Adicionar PDFs das contas<input type="file" id="ijArq" accept="application/pdf" multiple hidden></label>
         <button type="button" class="btn sec" id="ijFechar">Fechar</button><button type="button" class="btn" id="ijGerar" ${sel.length?'':'disabled'}>${ic('baixar')} Gerar PDF para imprimir</button></div>
@@ -2067,12 +2149,12 @@ function imprimirContasJomar(){
     $('#ijArq').onchange = async e => { const prog = $('#ijProg'); let ok = 0, falha = [];
       for (const arq of e.target.files){ prog.textContent = `Lendo ${arq.name}…`;
         try { const bytes = new Uint8Array(await arq.arrayBuffer()); const cm = lerContaCemig(await extrairLinhasPdf(bytes));
-          const cli = acharClientePorUC(cm.uc); const f0 = cli && contasDoJomar((cm.vencimento||st.mes).slice(0,7)).find(f => f.clienteId === cli.id && (f.cemig.vencimento === cm.vencimento || f.competencia === cm.competencia));
+          const cli = acharClientePorUC(cm.uc); const f0 = cli && fonteContas((cm.vencimento||st.mes).slice(0,7)).find(f => f.clienteId === cli.id && (f.cemig.vencimento === cm.vencimento || f.competencia === cm.competencia));
           let f = f0;
           if (!f){ const id = 'man:' + soDigitos(cm.uc) + '_' + (cm.competencia||'');
             f = {id, manual:true, clienteId: cli?.id || '', nomeAvulso: cli ? '' : `UC ${cm.uc} (${cm.titular||'não cadastrada'})`, competencia: cm.competencia, status:'gerada', cemig:{total: cm.total, vencimento: cm.vencimento, uc: cm.uc}};
             (S.extraJomar = S.extraJomar || {})[id] = f;
-            if (!cli) falha.push(`${arq.name}: UC ${cm.uc} não está cadastrada`); else if (!pagaJomar(cli, f)) falha.push(`${arq.name}: ${cli.nome} não está marcado como pago pelo Jomar`); }
+            if (!cli) falha.push(`${arq.name}: UC ${cm.uc} não está cadastrada`); else if (!lista_ && !pagaJomar(cli, f)) falha.push(`${arq.name}: ${cli.nome} não está marcado como pago pelo Jomar`); else if (lista_ && !cli.imprimirConta) falha.push(`${arq.name}: ${cli.nome} não está na lista de impressão`); }
           S.pdfMem.set('cemig_'+f.id, bytes); ok++;
           if (f.cemig.vencimento && !f.cemig.vencimento.startsWith(st.mes) && ok === 1 && !f0) st.mes = f.cemig.vencimento.slice(0,7);
         } catch(err){ falha.push(`${arq.name}: ${err.message||'não li'}`); } }
@@ -2083,7 +2165,7 @@ function imprimirContasJomar(){
         prog.textContent = 'Montando o PDF…';
         const pdf = await gerarPdfContasJomar(itens, st.mes);
         const sem = itens.filter(x=>!x.bytes).length;
-        if (await salvarArquivo(`contas-cemig-jomar-${st.mes}.pdf`, new Blob([pdf], {type:'application/pdf'}))) toast(`PDF pronto: ${itens.length - sem} conta${itens.length-sem===1?'':'s'}${sem?` (${sem} sem PDF, só na folha de resumo)`:''}`);
+        if (await salvarArquivo(`contas-cemig-${lista_?'imprimir':'jomar'}-${st.mes}.pdf`, new Blob([pdf], {type:'application/pdf'}))) toast(`PDF pronto: ${itens.length - sem} conta${itens.length-sem===1?'':'s'}${sem?` (${sem} sem PDF, só na folha de resumo)`:''}`);
         prog.textContent = sem ? `${sem} conta${sem>1?'s':''} sem PDF: aparecem só na folha de resumo. Adicione os PDFs e gere de novo.` : '';
       } catch(e){ toast('Não consegui montar o PDF: ' + (e.message||e), 'erro'); prog.textContent = ''; }
       b.disabled = false; };
@@ -2204,7 +2286,9 @@ function editarCliente(c, itemLote){
       <label class="campo">Limite medido em${sel('p_base', p.base||'reais', [['reais','Reais (R$)'],['kwh','kWh']])}</label>
       <label class="campo">Limite por mês<input name="p_limite" inputmode="decimal" value="${p.limite?fmtN(p.limite,2):''}"></label>
       <label class="campo">Valor da energia na permuta${sel('p_valoracao', p.valoracao||'cheia', [['cheia','Tarifa cheia da Cemig'],['desconto','Tarifa com o desconto do cliente']])}</label>
-      <label class="campo">Apuração${sel('p_apuracao', p.apuracao||'mensal', [['mensal','Mês a mês'],['acumulada','Acumulada (sobra passa para o mês seguinte)']])}</label>
+      <label class="campo">Apuração${sel('p_apuracao', p.apuracao||'mensal', [['mensal','Mês a mês'],['acumulada','Acumulada (sobra passa para o mês seguinte)'],['banco','Banco de kWh (sobra guardada, excedente abate dos créditos)']])}</label>
+      <label class="campo">Banco de kWh: créditos no início <small>(kWh)</small><input name="p_saldoInicialKwh" inputmode="decimal" value="${p.saldoInicialKwh ?? ''}"></label>
+      <label class="campo">… a partir do mês <small>(AAAA-MM)</small><input name="p_bancoInicio" value="${esc(p.bancoInicio||'')}" placeholder="2026-11"></label>
       <label class="campo">Desconto sobre o excedente (%)<input name="p_descontoExcedente" inputmode="decimal" value="${p.descontoExcedente??''}"></label>
       <label class="campo">Ciclo da apuração acumulada: começa em<input name="p_cicloInicio" type="month" value="${esc(p.cicloInicio||'')}"></label>
       <label class="campo">Meses do ciclo<input name="p_cicloMeses" inputmode="numeric" value="${p.cicloInicio?(p.cicloMeses||12):''}" placeholder="12"></label>
@@ -2240,7 +2324,7 @@ function editarCliente(c, itemLote){
       inicioContrato: g('inicioContrato').value, economiaAnterior: num(g('economiaAnterior').value) || 0, cobrarTaxas: g('cobrarTaxas').checked, repassarContaInteira: g('repassarContaInteira').checked,
       classe: c.classe || '', obs: g('obs').value.trim(), atualizadoEm: new Date().toISOString(),
       permuta: { contrapartida: g('p_contrapartida').value.trim(), base: g('p_base').value, limite: num(g('p_limite').value) || 0,
-        valoracao: g('p_valoracao').value, apuracao: g('p_apuracao').value, descontoExcedente: num(g('p_descontoExcedente').value) || 0,
+        valoracao: g('p_valoracao').value, apuracao: g('p_apuracao').value, saldoInicialKwh: num(g('p_saldoInicialKwh').value) || 0, bancoInicio: g('p_bancoInicio').value.trim(), descontoExcedente: num(g('p_descontoExcedente').value) || 0,
         incluirTaxas: g('p_incluirTaxas').checked, incluirContaCemig: g('p_incluirContaCemig').checked,
         grupo: g('p_grupo').value.trim(), semCobranca: g('p_semCobranca').checked,
         regraTexto: g('p_regraTexto').value.trim(), formulaUso: g('p_formulaUso').value.trim(), formulaCobranca: g('p_formulaCobranca').value.trim(),
