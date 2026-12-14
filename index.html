@@ -213,6 +213,7 @@ body.sem-app header, body.sem-app .wrap{display:none}
 @media (max-width:620px){.cena-num{display:none}}
 .filtros-venc{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 4px}.filtros-venc select,.filtros-venc input{min-height:40px}
 .credito-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;background:#f3f8ea;border:1px solid #cfe3b0;border-radius:12px;padding:12px 14px;margin:10px 0}.credito-box span{font-size:13px;color:#4d6b1f}.credito-box b{font-size:20px}.credito-box small{flex-basis:100%;color:#57534e}.credito-box .btn{margin-left:auto}
+#modal .card.larga{max-width:920px;width:96vw}.vc-paginas{max-height:72vh;overflow:auto;margin-top:10px;background:#e7e5e4;border-radius:10px;padding:8px}.vc-paginas canvas{width:100%;height:auto;display:block;margin:0 auto 8px;background:#fff;box-shadow:0 1px 4px #0002}.uc-linha{color:#78716c;font-size:12px}
 </style>
 </head>
 <body>
@@ -961,7 +962,7 @@ const ICONES = {
   esq:'<path d="M15 6l-6 6 6 6"/>', dir:'<path d="M9 6l6 6-6 6"/>',
   mais:'<path d="M12 5v14M5 12h14"/>',
   baixar:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
-  energia:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  energia:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>', olho:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', codigo:'<path d="M4 5v14M7 5v14M10 5v14M14 5v14M16 5v14M20 5v14"/>',
   reembolso:'<path d="M3 7h13a4 4 0 0 1 0 8H8"/><path d="M7 3 3 7l4 4"/><path d="M8 19h9"/>',
   lixo:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   editar:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
@@ -1218,11 +1219,98 @@ const temContaCemig = f => { if (!f) return false; const s = fontePdfConta(f);
   if (s === 'ok' || s === 'drive' || f.pdfLink) return true;
   if (s === 'pasta'){ if (!S.listaPastaCemig){ setTimeout(carregarPastaCemig, 0); return false; } return !!candidatoPasta(f); }
   return false; };
-const botaoContaCemig = f => temContaCemig(f) ? `<button class="mini-btn" data-pdfcem="${f.id}" title="Baixar a conta (boleto) da Cemig">${ic('baixar')} Conta Cemig</button>` : '';
-async function baixarContaCemig(f){
+const botaoContaCemig = f => temContaCemig(f) ? `<button class="mini-btn" data-pdfcem="${f.id}" title="Ver a conta (boleto) da Cemig">${ic('olho')} Ver conta Cemig</button>` : '';
+// Mostra a conta da Cemig na tela (páginas desenhadas aqui mesmo); baixar fica num botão dentro
+/* ===== Relação enxuta para pagamento: nome, UC, vencimento, valor e código de barras ===== */
+async function linhaDigitavelDe(f){
+  let l = f.cemig?.codigoBarras || f.cemigCodigoBarras || '';
+  const ret = contaRetida(f) || ['retida','somada'].includes(sitCemig(f)); if (ret) f._retida = true;
+  if (!l && !ret){
+    const b = await obterPdfConta(f).catch(() => null);
+    if (b){ try { const r = lerContaCemig(await extrairLinhasPdf(new Uint8Array(b))); l = r.codigoBarras || ''; if (r.retida) f._retida = true; } catch(e){} }
+  }
+  return l;
+}
+async function dadosPagamento(sel, prog){
+  const out = [];
+  for (const [i, f] of sel.entries()){
+    if (prog) prog.textContent = `Lendo os códigos de barras… ${i+1}/${sel.length}`;
+    const c = S.clientes[f.clienteId] || {}, linha = await linhaDigitavelDe(f);
+    out.push({f, nome: c.nome || f.nomeAvulso || '?', uc: c.uc || f.cemig?.uc || '', inst: c.instalacao || '', venc: f.cemig?.vencimento || '', valor: f.cemig?.total || 0,
+      comp: f.competencia || '', linha, retida: contaRetida(f) || !!f._retida});
+  }
+  return out.sort((a,b) => a.venc.localeCompare(b.venc) || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+const textoInfos = (itens, mes) => `*Contas Cemig para pagamento · ${compLabel(mes)}*\nTotal: ${brl(r2(itens.reduce((s,x)=>s+x.valor,0)))} (${itens.length} conta${itens.length>1?'s':''})\n\n` +
+  itens.map((x,i) => `*${i+1}. ${x.nome}*\nUC ${x.uc}${x.inst?` · instalação ${x.inst}`:''}\nReferência ${compLabel(x.comp)} · vence ${isoParaBR(x.venc)}\nValor: ${brl(x.valor)}\n${x.linha ? 'Código: ' + x.linha : (x.retida ? 'Sem código de barras: conta retida (soma na próxima)' : 'Código de barras não encontrado')}`).join('\n\n');
+const textoCodigos = itens => itens.filter(x => x.linha).map(x => soDigitos(x.linha)).join('\n\n');
+async function copiarTexto(t){
+  try { await navigator.clipboard.writeText(t); }
+  catch(e){ const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }
+}
+// código de barras de arrecadação (44 dígitos) a partir da linha digitável (48), em Intercalado 2 de 5
+const barras44 = l => { const d = soDigitos(l); return d.length === 48 ? [0,12,24,36].map(i => d.slice(i, i+11)).join('') : (d.length === 44 ? d : ''); };
+function desenharITF(pg, x, y, h, dig, n, cor){
+  const P = ['nnwwn','wnnnw','nwnnw','wwnnn','nnwnw','wnwnn','nwwnn','nnnww','wnnwn','nwnwn'], W = n*3;
+  let cx = x; const barra = w => { pg.drawRectangle({x: cx, y, width: w, height: h, color: cor}); cx += w; }, esp = w => { cx += w; };
+  barra(n); esp(n); barra(n); esp(n);
+  for (let i = 0; i < dig.length; i += 2){ const a = P[+dig[i]], b = P[+dig[i+1]];
+    for (let k = 0; k < 5; k++){ barra(a[k]==='w'?W:n); esp(b[k]==='w'?W:n); } }
+  barra(W); esp(n); barra(n);
+  return cx - x;
+}
+async function relacaoPagamentoPdf(itens, mes){
+  const {PDFDocument, StandardFonts, rgb} = PDFLib, doc = await PDFDocument.create();
+  const F = await doc.embedFont(StandardFonts.Helvetica), B = await doc.embedFont(StandardFonts.HelveticaBold);
+  const K = rgb(0,0,0), G = rgb(.35,.35,.35), L = rgb(.85,.85,.85), C1 = rgb(.72,.33,.06);
+  const W = 595.28, H = 841.89, M = 36, ALT = 84; let pg, y, folha = 0;
+  const T = (t, x, yy, o={}) => pg.drawText(String(t), {x, y: yy, size: o.size||9, font: o.bold?B:F, color: o.color||K});
+  const TR = (t, x, yy, o={}) => T(t, x - (o.bold?B:F).widthOfTextAtSize(String(t), o.size||9), yy, o);
+  const total = r2(itens.reduce((s,x)=>s+x.valor,0));
+  const novaFolha = () => { pg = doc.addPage([W, H]); folha++; y = H - M;
+    T(`Contas Cemig para pagamento · ${compLabel(mes)}`, M, y-6, {size: 13, bold: true, color: C1});
+    TR(`${itens.length} conta${itens.length>1?'s':''} · total ${brl(total)} · folha ${folha}`, W-M, y-6, {size: 9, color: G});
+    y -= 22; pg.drawLine({start:{x:M,y}, end:{x:W-M,y}, thickness: 1, color: C1}); y -= 6; };
+  novaFolha(); let diaAnt = '';
+  for (const x of itens){
+    const dia = x.venc;
+    if (y - ALT - (dia !== diaAnt ? 16 : 0) < M){ novaFolha(); diaAnt = ''; }
+    if (dia !== diaAnt){ y -= 14; T(`Vencimento ${isoParaBR(dia)}`, M, y, {size: 9, bold: true, color: C1}); diaAnt = dia; y -= 4; }
+    const topo = y;
+    T(x.nome, M, topo-13, {size: 10.5, bold: true}); TR(brl(x.valor), W-M, topo-13, {size: 11, bold: true});
+    T(`UC ${x.uc}${x.inst?'  ·  instalação '+x.inst:''}  ·  ref. ${compLabel(x.comp)}  ·  vence ${isoParaBR(x.venc)}`, M, topo-26, {size: 8, color: G});
+    if (x.linha){
+      T(x.linha, M, topo-40, {size: 9.5, bold: true});
+      const d = barras44(x.linha); if (d) desenharITF(pg, M, topo-ALT+8, 30, d, 0.92, K);
+    } else T(x.retida ? 'Sem código de barras: conta retida pela Cemig (o valor soma na próxima conta).' : 'Código de barras não encontrado: confira a conta.', M, topo-42, {size: 9, color: C1});
+    y = topo - ALT; pg.drawLine({start:{x:M,y:y+2}, end:{x:W-M,y:y+2}, thickness: .6, color: L});
+  }
+  return await doc.save();
+}
+async function verContaCemig(f){
+  if (!f) return;
+  toast('Abrindo a conta da Cemig…');
+  const bytes = await obterPdfConta(f).catch(() => null);
+  if (!bytes){ if (f.pdfLink){ window.open(f.pdfLink, '_blank', 'noopener'); return; } toast('Não achei o PDF desta conta da Cemig.', 'erro'); return; }
+  const c = S.clientes[f.clienteId] || {};
+  abrirModal(`<div class="lin"><h3 style="margin:0">Conta Cemig · ${esc(c.nome||f.nomeAvulso||'')}</h3><div class="acoes" style="margin:0"><button class="btn" id="vcBaixar">${ic('baixar')} Baixar</button><button class="btn sec" id="vcFechar">Fechar</button></div></div>
+    <small class="muted">UC ${esc(c.uc||f.cemig?.uc||'—')} · vence ${isoParaBR(f.cemig?.vencimento)} · ${brl(f.cemig?.total)}</small><div id="vcPaginas" class="vc-paginas"><p class="muted">Carregando…</p></div>`);
+  $('#modal .card').classList.add('larga');
+  $('#vcFechar').onclick = () => { $('#modal .card').classList.remove('larga'); fecharModal(); };
+  $('#vcBaixar').onclick = () => baixarContaCemig(f, bytes);
+  try {
+    const pdf = await pdfjsLib.getDocument({data: new Uint8Array(bytes).slice()}).promise, caixa = $('#vcPaginas'); caixa.innerHTML = '';
+    for (let i = 1; i <= pdf.numPages; i++){
+      const pg = await pdf.getPage(i), vp = pg.getViewport({scale: 1.6}), cv = document.createElement('canvas');
+      cv.width = vp.width; cv.height = vp.height; caixa.appendChild(cv);
+      await pg.render({canvasContext: cv.getContext('2d'), viewport: vp}).promise;
+    }
+  } catch(e){ $('#vcPaginas').innerHTML = '<p class="neg">Não consegui mostrar o PDF aqui. Use "Baixar".</p>'; }
+}
+async function baixarContaCemig(f, jaTenho){
   if (!f) return;
   toast('Buscando a conta da Cemig…');
-  const bytes = await obterPdfConta(f).catch(() => null);
+  const bytes = jaTenho || await obterPdfConta(f).catch(() => null);
   if (!bytes){
     if (f.pdfLink){ window.open(f.pdfLink, '_blank', 'noopener'); return; }
     toast('Não achei o PDF desta conta da Cemig.', 'erro'); return;
@@ -1256,7 +1344,7 @@ async function conferirRetidas(){
   if (ret){ toast(`${ret} conta${ret>1?'s':''} da Cemig sem código de barras: marcada${ret>1?'s':''} como retida${ret>1?'s':''}`); render(); }
 }
 function ligarBotoesPagamento(raiz){
-  $$('[data-pdfcem]', raiz).forEach(b => b.onclick = async e => { e.stopPropagation(); b.disabled = true; await baixarContaCemig(acharConta(b.dataset.pdfcem)); b.disabled = false; });
+  $$('[data-pdfcem]', raiz).forEach(b => b.onclick = async e => { e.stopPropagation(); b.disabled = true; await verContaCemig(acharConta(b.dataset.pdfcem)); b.disabled = false; });
   $$('[data-rec]', raiz).forEach(b => b.onclick = e => { e.stopPropagation(); b.disabled = true; marcarRecebida(S.faturas[b.dataset.rec], !!b.dataset.desf); });
   $$('[data-cem]', raiz).forEach(b => b.onclick = e => { e.stopPropagation(); b.disabled = true; marcarCemig(acharConta(b.dataset.cem), !!b.dataset.desf); });
 }
@@ -1349,7 +1437,7 @@ function telaPainel(v){
 
   v.innerHTML += `
   ${S.snapshot ? `<div class="alerta">Esta é a <b>cópia offline</b> da plataforma, com os dados de ${new Date(S.snapshot).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}. O que você mudar aqui fica só neste computador. Para levar as mudanças para a plataforma, use Ajustes → Baixar backup completo e depois, na plataforma, Ajustes → Restaurar backup.</div>` : ''}
-  <div class="cab"><h1>Painel</h1><div class="acoes" style="margin:0"><button class="btn sec" id="pImp">${ic('faturas')} Contas para imprimir${(()=>{const n=contasParaImprimir(hojeISO().slice(0,7)).filter(f=>!cemigPaga(f)).length;return n?` (${n})`:''})()}</button><button class="btn sec" id="pImpLista">Escolher clientes</button></div></div>
+  <div class="cab"><h1>Painel</h1><div class="acoes" style="margin:0"><button class="btn sec" id="pImp">${ic('faturas')} Contas para imprimir${(()=>{const n=contasParaImprimir(hojeISO().slice(0,7)).filter(f=>!cemigPaga(f)).length;return n?` (${n})`:''})()}</button><button class="btn sec" id="pImpLista">Escolher clientes</button><button class="btn sec" id="pImpJ">${ic('codigo')} Contas do Jomar</button></div></div>
   <div class="filtros-dash">
     <select id="dPer">${PERIODOS.map(([k,n])=>`<option value="${k}" ${k===P.periodo?'selected':''}>${n}</option>`).join('')}</select>
     ${P.periodo==='custom'?`<label class="sel">de <input type="month" id="dDe" value="${P.de}"></label><label class="sel">até <input type="month" id="dAte" value="${P.ate}"></label>`:''}
@@ -1412,6 +1500,7 @@ function telaPainel(v){
   $('#vProx').onclick = () => { P.mesVenc = somaMes(P.mesVenc, 1); render(); };
   $('#pImp').onclick = () => imprimirContasJomar('lista');
   $('#pImpLista').onclick = escolherClientesImprimir;
+  $('#pImpJ').onclick = () => imprimirContasJomar('jomar');
   $('#vHoje').onclick = () => { P.mesVenc = hojeISO().slice(0,7); render(); };
   $('#vMes').onchange = e => { if (e.target.value){ P.mesVenc = e.target.value; render(); } };
   $('#vTipo').onchange = e => { P.vTipo = e.target.value; if (P.vTipo==='rec') P.vPag=''; render(); };
@@ -1730,9 +1819,16 @@ function linkWhats(f){
 }
 
 /* ===== Faturas ===== */
+function geraFaturaSeltec(f){
+  const c = S.clientes[f.clienteId] || {}, t = f.calc?.tipo;
+  if (t === 'so_cemig' || c.tipo === 'sem_fatura') return false;
+  if (t === 'permuta' && c.permuta?.semCobranca) return false;
+  return true;
+}
 function telaFaturas(v){
   const comps = competencias();
-  let fs = listaFaturas();
+  // Aqui ficam só as faturas Seltec (venda e permutas que podem cobrar). As contas que são só Cemig ficam no Painel.
+  let fs = listaFaturas().filter(geraFaturaSeltec);
   if (S.compF) fs = fs.filter(f=>f.competencia===S.compF);
   if (S.filtroStatus) fs = fs.filter(f => S.filtroStatus==='vencida' ? estaVencida(f) : f.status===S.filtroStatus);
   v.innerHTML += `<div class="cab"><h1>Faturas</h1>
@@ -1741,14 +1837,14 @@ function telaFaturas(v){
   <div class="dica">Para enviar: toque em <b>Baixar PDF</b> e depois em <b>WhatsApp</b>. A mensagem já vai pronta com valor, vencimento e Pix; no WhatsApp, anexe o PDF baixado.</div>
   ${fs.length ? fs.map(f => { const cli = S.clientes[f.clienteId]||{}; const c = f.calc||{}; return `
     <div class="card fat">
-      <div class="lin"><div><b>${esc(cli.nome||'Cliente removido')}</b><small>${compLabel(f.competencia)} · ${c.tipo==='permuta'?'Permuta':c.tipo==='so_cemig'?'Só conta Cemig':'Venda'}${f.origem==='rotina'?' · automática':''}${c.tipo==='so_cemig'?'':` · vence ${isoParaBR(f.vencimento)}`}</small></div>
+      <div class="lin"><div><b>${esc(cli.nome||'Cliente removido')}</b><small class="uc-linha">UC ${esc(cli.uc||f.cemig?.uc||'—')} · instalação ${esc(cli.instalacao||'—')}</small><small>${compLabel(f.competencia)} · ${c.tipo==='permuta'?'Permuta':c.tipo==='so_cemig'?'Só conta Cemig':'Venda'}${f.origem==='rotina'?' · automática':''}${c.tipo==='so_cemig'?'':` · vence ${isoParaBR(f.vencimento)}`}</small></div>
       <div class="val">${c.faltaCompras?'<small>aguardando notinhas</small>':brl(c.valorAPagar)}${c.faltaCompras?'':chip(estaVencida(f)?'vencida':f.status)}</div></div>
       ${(f.descontosAplicados||[]).length && (f.ajuste?.desconto!=null || f.ajuste?.outrosDescontos || f.ajuste?.descontoCobranca || f.ajuste?.contaInteira!=null || f.ajuste?.compras) ? `<div class="mini desc-extra">${ic('check')} ${esc(f.descontosAplicados[f.descontosAplicados.length-1].descricao)}</div>`:''}
       ${c.faltaCompras ? `<div class="mini neg">${ic('alerta')} Falta lançar as compras do mês (notinhas). Toque em "Lançar compras".</div>` : ''}
       ${f.conferenciaGrok ? `<div class="mini ${f.conferenciaGrok.confere?'desc-extra':'neg'}">${ic(f.conferenciaGrok.confere?'checkc':'alerta')} ${f.conferenciaGrok.confere?'Confere com a fatura do Grok':`Fatura do Grok: ${brl(f.conferenciaGrok.valorGrok)}${f.conferenciaGrok.descontoGrok!=null?` (${fmtN(f.conferenciaGrok.descontoGrok,0)}%)`:''}, diferença de ${brl(f.conferenciaGrok.diferenca)}`}</div>`:''}
       <div class="mini">${fmtN(c.kwh)} kWh compensados · conta Cemig ${brl(f.cemig?.total)} (vence ${isoParaBR(f.cemig?.vencimento)}, paga por ${esc(quemPagaCemig(f))}) ${c.tipo==='venda'?`· economia do cliente ${brl(c.economia)}`:c.tipo==='permuta'?`· utilizado ${brl(c.utilizado)} de ${c.base==='kwh'?fmtN(c.limite)+' kWh':brl(c.limite)}`:''}</div>
       <div class="acoes">
-        <button class="btn" data-pdf="${f.id}">${ic('baixar')} ${c.tipo==='so_cemig'?'Conta Cemig':'Baixar PDF'}</button>${c.tipo==='so_cemig'?'':linkWhats(f)+(temContaCemig(f)?`<button class="btn sec" data-pdfcem="${f.id}">${ic('baixar')} Conta Cemig</button>`:'')}
+        <button class="btn" data-pdf="${f.id}">${ic('baixar')} ${c.tipo==='so_cemig'?'Conta Cemig':'Baixar PDF'}</button>${c.tipo==='so_cemig'?'':linkWhats(f)+(temContaCemig(f)?`<button class="btn sec" data-pdfcem="${f.id}">${ic('olho')} Ver conta Cemig</button>`:'')}
         ${botaoRec(f)}${f.cemig?.total>0?botaoCem(f):''}
         ${c.tipo==='so_cemig' ? '' : `<select data-st="${f.id}">${['gerada','enviada','paga','cancelada'].map(k=>`<option value="${k}" ${k===f.status?'selected':''}>${STATUS[k][0]}</option>`).join('')}</select>`}
         ${c.tipo!=='so_cemig'?`<button class="btn sec" data-desc="${f.id}">${c.tipo==='permuta'?(c.usaCompras?'Lançar compras':'Ajustes'):'Desconto'}</button>`:''}
@@ -2141,6 +2237,9 @@ function imprimirContasJomar(modo){
       ${!S.mcp ? '<p class="small">Fora do Claude a plataforma não busca PDFs no Drive: use "Adicionar PDFs" com as contas baixadas do Cemig Atende ou da pasta do Grok.</p>' : ''}
       <div class="acoes"><label class="btn sec">${ic('mais')} Adicionar PDFs das contas<input type="file" id="ijArq" accept="application/pdf" multiple hidden></label>
         <button type="button" class="btn sec" id="ijFechar">Fechar</button><button type="button" class="btn" id="ijGerar" ${sel.length?'':'disabled'}>${ic('baixar')} Gerar PDF para imprimir</button></div>
+      <div class="acoes"><button type="button" class="btn" id="ijRel" ${sel.length?'':'disabled'}>${ic('codigo')} Relação enxuta com código de barras</button>
+        <button type="button" class="btn sec" id="ijInfo" ${sel.length?'':'disabled'}>Copiar mensagem com as contas</button>
+        <button type="button" class="btn sec" id="ijCod" ${sel.length?'':'disabled'}>Copiar só os códigos de barras</button></div>
       <p class="small muted" id="ijProg"></p>`);
     $('#ijMes').onchange = e => { st.mes = e.target.value || st.mes; st.desmarcadas.clear(); desenhar(); };
     $('#ijAb').onchange = e => { st.soAbertas = e.target.checked; desenhar(); };
@@ -2159,6 +2258,11 @@ function imprimirContasJomar(modo){
           if (f.cemig.vencimento && !f.cemig.vencimento.startsWith(st.mes) && ok === 1 && !f0) st.mes = f.cemig.vencimento.slice(0,7);
         } catch(err){ falha.push(`${arq.name}: ${err.message||'não li'}`); } }
       desenhar(); toast(`${ok} PDF${ok===1?'':'s'} adicionado${ok===1?'':'s'}`); if (falha.length) toast(falha.join(' · '), 'erro'); };
+    const comDados = async (fn) => { const prog = $('#ijProg'); try { const itens = await dadosPagamento(sel, prog); prog.textContent = ''; await fn(itens); } catch(e){ prog.textContent = ''; toast('Não consegui: ' + (e.message||e), 'erro'); } };
+    $('#ijRel').onclick = () => comDados(async itens => { const pdf = await relacaoPagamentoPdf(itens, st.mes);
+      if (await salvarArquivo(`relacao-contas-cemig-${st.mes}.pdf`, new Blob([pdf], {type:'application/pdf'}))) toast('Relação pronta'); });
+    $('#ijInfo').onclick = () => comDados(async itens => { await copiarTexto(textoInfos(itens, st.mes)); toast('Mensagem com as contas copiada'); });
+    $('#ijCod').onclick = () => comDados(async itens => { const t = textoCodigos(itens); if (!t) return toast('Nenhuma conta selecionada tem código de barras', 'erro'); await copiarTexto(t); toast(`${itens.filter(x=>x.linha).length} código(s) copiado(s)`); });
     $('#ijGerar').onclick = async () => { const b = $('#ijGerar'), prog = $('#ijProg'); b.disabled = true;
       try { const itens = [];
         for (const [i,f] of sel.entries()){ prog.textContent = `Buscando PDFs… ${i+1}/${sel.length}`; let bytes = null; try { bytes = await obterPdfConta(f); } catch(e){} itens.push({f, bytes}); }
