@@ -246,6 +246,7 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .faixa-f .seg label:has(input:checked){background:#fff;color:var(--verde,#b8540e);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .faixa-f .check{margin-top:8px}
 .nav-mes input[type=month]{font:inherit;font-size:13px;padding:6px 8px;border:1px solid #d9d0c6;border-radius:8px;background:#fff}
+.chip.azul{background:#e6effa;color:#1d5fae}
 </style>
 </head>
 <body>
@@ -1596,8 +1597,10 @@ function historicoBusca(todas, de, ate){
 
 /* ===== Vencimentos previstos e contas puxadas do Drive ===== */
 const instLinha = id => { const c = S.clientes[id] || {}; return (c.instalacao || c.uc) ? `<small class="uc-linha">inst. ${esc(c.instalacao||'—')}${c.uc?` · UC ${esc(c.uc)}`:''}</small>` : ''; };
-const FAIXAS = [['venda','Desconto (%)','Gera fatura Seltec com desconto sobre a tarifa'],['permuta','Permuta','Energia trocada por serviço, produto ou propaganda'],['sem_fatura','Não gera fatura','Só acompanhamos a conta Cemig (não sai fatura Seltec)']];
+const FAIXAS = [['venda','Desconto (%)','Gera fatura Seltec com desconto sobre a tarifa'],['controle','Controle clientes','Também com desconto (%), mas são os clientes cadastrados pelo Remarcos'],['permuta','Permuta','Energia trocada por serviço, produto ou propaganda'],['sem_fatura','Não gera fatura','Só acompanhamos a conta Cemig (não sai fatura Seltec)']];
 const clienteAtivo = c => !c.encerradaEm;
+// Faixa do cliente: "Controle clientes" é desconto (%) igual, só que dos clientes cadastrados pelo Remarcos
+const faixaDe = c => c.tipo === 'venda' && c.controleClientes ? 'controle' : c.tipo;
 // Quem paga a conta Cemig, no padrão da planilha: "Seltec" = o Jomar paga e a Seltec reembolsa; "Jomar" = conta dele, sem reembolso
 const pagaSeltec = c => /seltec/i.test(c?.pagadorCemig || '');
 const pagaSoJomar = c => !pagaSeltec(c) && /jomar/i.test(c?.pagadorCemig || '');
@@ -1661,7 +1664,7 @@ function telaPrevisao(v){
   if (S.mcp && dcfg().pastaCemig?.id && !S.listaPastaCemig) carregarPastaCemig();
   const q = (P.busca||'').trim().toLowerCase();
   const todos = listaClientes().filter(clienteAtivo).map(c => contaDoMes(c, P.mes));
-  const lista = todos.filter(r => (!P.st || (P.st==='nao' ? r.st!=='puxada' : r.st===P.st)) && (!P.faixa || r.c.tipo===P.faixa)
+  const lista = todos.filter(r => (!P.st || (P.st==='nao' ? r.st!=='puxada' : r.st===P.st)) && (!P.faixa || faixaDe(r.c)===P.faixa)
       && (!P.pag || (P.pag==='seltec' ? pagaSeltec(r.c) : P.pag==='jomar' ? pagaSoJomar(r.c) : !pagaSeltec(r.c) && !pagaSoJomar(r.c)))
       && (!q || [r.c.nome, r.c.uc, r.c.instalacao, r.c.pagadorCemig].join(' ').toLowerCase().includes(q)))
     .sort((a,b) => (a.previsto||'9').localeCompare(b.previsto||'9') || a.c.nome.localeCompare(b.c.nome,'pt-BR'));
@@ -1816,7 +1819,7 @@ function telaReembolsos(v){
 function cartaoCliente(c){
   const ult = faturasDoCliente(c.id)[0];
   return `<button class="card cli" data-ed="${c.id}">
-      <div class="lin"><b>${esc(c.nome)}</b><span class="chip ${c.encerradaEm?'cinza':c.tipo==='permuta'?'roxo':c.tipo==='venda'?'verde':'cinza'}">${c.encerradaEm?'Encerrado':c.usina?'Usina':TIPOS[c.tipo]||c.tipo}</span></div>
+      <div class="lin"><b>${esc(c.nome)}</b><span class="chip ${c.encerradaEm?'cinza':c.tipo==='permuta'?'roxo':faixaDe(c)==='controle'?'azul':c.tipo==='venda'?'verde':'cinza'}">${c.encerradaEm?'Encerrado':c.usina?'Usina':faixaDe(c)==='controle'?'Controle clientes':TIPOS[c.tipo]||c.tipo}</span></div>
       ${entraNoReembolso(c)?'<small class="reemb-tag">Reembolso ao Jomar</small>':''}
       <small>inst. ${esc(c.instalacao||'—')}${c.uc?` · UC ${esc(c.uc)}`:''}</small>
       <small>${c.tipo==='venda'?`desconto ${c.desconto??30}% · `:c.tipo==='permuta'?`${c.permuta?.apuracao==='banco'?'banco de kWh':'limite'} ${c.permuta?.base==='kwh'?fmtN(c.permuta?.limite)+' kWh':brl(c.permuta?.limite)}${c.permuta?.semCobranca?' · sem cobrança':''} · `:''}paga a Cemig: ${esc(limpaPagador(c.pagadorCemig)||'não informado')}</small>
@@ -1830,9 +1833,9 @@ function telaClientes(v){
   const todos = listaClientes();
   const cs = todos.filter(c => !q || [c.nome,c.uc,c.instalacao,c.titularCemig,c.pagadorCemig].join(' ').toLowerCase().includes(q));
   const ativos = cs.filter(clienteAtivo), enc = cs.filter(c => !clienteAtivo(c));
-  const cont = k => todos.filter(c => clienteAtivo(c) && c.tipo === k).length;
+  const cont = k => todos.filter(c => clienteAtivo(c) && faixaDe(c) === k).length;
   const abas = [['','Todos', todos.filter(clienteAtivo).length], ...FAIXAS.map(([k,t]) => [k, t, cont(k)]), ['enc','Encerrados', todos.filter(c=>!clienteAtivo(c)).length]];
-  const secoes = FAIXAS.filter(([k]) => !fx || fx === k).map(([k, t, d]) => { const arr = ativos.filter(c => c.tipo === k);
+  const secoes = FAIXAS.filter(([k]) => !fx || fx === k).map(([k, t, d]) => { const arr = ativos.filter(c => faixaDe(c) === k);
     return `<section class="faixa-cli"><h2>${t} <span class="n">${arr.length}</span></h2><p class="muted small">${d}</p>
       <div class="grade-cli">${arr.map(cartaoCliente).join('') || '<div class="vazio">Nenhum cliente nesta faixa.</div>'}</div></section>`; }).join('');
   v.innerHTML += `<div class="cab"><h1>Clientes <span class="n">${todos.length}</span></h1>
@@ -2603,7 +2606,7 @@ function editarCliente(c, itemLote){
   const sel = (n, v, ops) => `<select name="${n}">${ops.map(([k,t])=>`<option value="${k}" ${String(v)===k?'selected':''}>${t}</option>`).join('')}</select>`;
   abrirModal(`<h3>${novo?'Novo cliente':esc(c.nome)}</h3>
   <form id="fCli" class="campos">
-    <fieldset class="larg faixa-f"><legend>Faixa do cliente</legend><div class="seg">${FAIXAS.map(([k,t,d])=>`<label title="${esc(d)}"><input type="radio" name="tipo" value="${k}" ${c.tipo===k?'checked':''}> ${t}</label>`).join('')}</div>
+    <fieldset class="larg faixa-f"><legend>Faixa do cliente</legend><div class="seg">${FAIXAS.map(([k,t,d])=>`<label title="${esc(d)}"><input type="radio" name="tipo" value="${k}" ${faixaDe(c)===k?'checked':''}> ${t}</label>`).join('')}</div>
       <label class="check"><input type="checkbox" name="encerrado" ${c.encerradaEm?'checked':''}> Contrato encerrado (sai das listas de vencimento)</label></fieldset>
     <label class="campo larg">Nome<input name="nome" required value="${esc(c.nome)}"></label>
     <label class="campo">Nº da unidade consumidora (UC)<input name="uc" required value="${esc(c.uc)}" placeholder="12.808.148.018-48"></label>
@@ -2663,7 +2666,7 @@ function editarCliente(c, itemLote){
     if (novo && S.clientes[id]){ toast('Já existe um cliente com essa UC.', 'erro'); return; }
     const dados = { ...(!novo ? c : {}), id, nome: g('nome').value.trim(), reembolsoJomar: reembolsoPeloPagador(g('pagadorCemig')?.value, g('reembolsoJomar').value), uc, instalacao: g('instalacao').value.trim(), endereco: g('endereco').value.trim(),
       whatsapp: g('whatsapp').value.trim(), geo: g('geo').value.trim(), pixChave: g('pixChave').value.trim(), pixNome: g('pixNome').value.trim(), usinaOrigem: g('usinaOrigem').value.trim(), titularCemig: g('titularCemig').value.trim(), pagadorCemig: g('pagadorCemig').value.trim(),
-      responsavel: g('responsavel').value.trim(), tipo: tipoSel(), encerradaEm: g('encerrado').checked ? (c.encerradaEm || hojeISO()) : null, desconto: num(g('desconto').value) ?? 30,
+      responsavel: g('responsavel').value.trim(), tipo: tipoSel()==='controle' ? 'venda' : tipoSel(), controleClientes: tipoSel()==='controle', encerradaEm: g('encerrado').checked ? (c.encerradaEm || hojeISO()) : null, desconto: num(g('desconto').value) ?? 30,
       inicioContrato: g('inicioContrato').value, economiaAnterior: num(g('economiaAnterior').value) || 0, cobrarTaxas: g('cobrarTaxas').checked, repassarContaInteira: g('repassarContaInteira').checked,
       classe: c.classe || '', obs: g('obs').value.trim(), atualizadoEm: new Date().toISOString(),
       permuta: { contrapartida: g('p_contrapartida').value.trim(), base: g('p_base').value, limite: num(g('p_limite').value) || 0,
