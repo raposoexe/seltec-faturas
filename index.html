@@ -2832,7 +2832,7 @@ function telaConfig(v){
   </form>
   <section class="card"><h2>Backup</h2>
     <p class="small">O backup completo junta num único arquivo .zip todos os clientes, faturas, ajustes e os PDFs (faturas Seltec e contas Cemig). Guarde onde quiser (computador, pen drive, Drive). Para recuperar, abra a plataforma em qualquer computador ou conta e use "Restaurar backup".</p>
-    <div class="acoes"><button class="btn" id="bkZip">Baixar backup completo</button><label class="btn sec">Restaurar backup<input type="file" id="bkRest" accept=".zip,.json,application/zip,application/json" hidden></label></div>
+    <div class="acoes"><button class="btn" id="bkZip">Baixar backup completo</button><button class="btn sec" id="bkSync" title="Backup para deixar a outra versão (site ou Claude) igual a esta: ao restaurar, o que está no arquivo substitui o que está lá">Baixar backup para sincronizar</button><label class="btn sec">Restaurar backup<input type="file" id="bkRest" accept=".zip,.json,application/zip,application/json" hidden></label></div>
     <p class="muted small">Restaurar substitui os registros com o mesmo código e mantém os demais. Também aceita o arquivo .json antigo, só com os dados.</p></section>
   <p class="muted small">Não guarde senhas aqui: este sistema não precisa delas.</p>`;
   desenharDriveCfg(); desenharMigracao();
@@ -2845,6 +2845,7 @@ function telaConfig(v){
     try { const up = await S.assets.upload(arq, {type: arq.type || 'image/png'}); const d = {...S.cfg, logoId: up.id}; await gravar('config','empresa', d); S.cfg = d; toast('Logo salva'); render(); }
     catch(e){ toast('Não consegui enviar a logo ('+(e.code||e.message)+')', 'erro'); } };
   $('#bkZip').onclick = async e => { const b = e.target; b.disabled = true; await baixarBackup(b); b.disabled = false; b.textContent = 'Baixar backup completo'; };
+  $('#bkSync').onclick = async e => { const b = e.target; b.disabled = true; await baixarBackup(b, true); b.disabled = false; b.textContent = 'Baixar backup para sincronizar'; };
   $('#bkRest').onchange = e => { const arq = e.target.files[0]; e.target.value = ''; if (arq) restaurarBackup(arq); };
 }
 
@@ -3098,7 +3099,7 @@ function desenharMigracao(){
 
 /* ===== Backup completo (dados + PDFs) e restauração ===== */
 async function bytesDeAsset(id){ return await lerAsset(id); }
-async function baixarBackup(botao){
+async function baixarBackup(botao, sincronizar){
   if (typeof JSZip === 'undefined'){ toast('Não consegui montar o .zip.', 'erro'); return; }
   const z = new JSZip(); const fs = Object.values(S.faturas); let n = 0, faltou = 0;
   const prog = t => { if (botao) botao.textContent = t; };
@@ -3110,11 +3111,11 @@ async function baixarBackup(botao){
     if (cem) z.file(`pdfs/${f.id}_cemig.pdf`, cem);
   }
   if (S.cfg.logoId){ const l = await bytesDeAsset(S.cfg.logoId); if (l) z.file('logo.bin', l); }
-  z.file('dados.json', JSON.stringify({tipo:'backup-seltec', versao:1, exportadoEm:new Date().toISOString(), clientes:S.clientes, faturas:S.faturas, contasCemig:S.contasCemig, reembolsos:S.reembolsos, reembolsoLotes:S.reembolsoLotes, energia:S.energia, cfg:S.cfg}, null, 1));
+  z.file('dados.json', JSON.stringify({tipo:'backup-seltec', versao:1, modo: sincronizar ? 'sincronizado' : undefined, exportadoEm:new Date().toISOString(), clientes:S.clientes, faturas:S.faturas, contasCemig:S.contasCemig, reembolsos:S.reembolsos, reembolsoLotes:S.reembolsoLotes, energia:S.energia, cfg:S.cfg}, null, 1));
   z.file('LEIA-ME.txt', `Backup da plataforma Seltec · Faturas e Permutas\nGerado em ${new Date().toLocaleString('pt-BR')}\n${Object.keys(S.clientes).length} clientes, ${fs.length} faturas.\nPara restaurar: abra a plataforma, vá em Ajustes → Restaurar backup e escolha este arquivo .zip.`);
   prog('Compactando…');
   const blob = await z.generateAsync({type:'blob', compression:'DEFLATE'});
-  const ok = await salvarArquivo(`backup-seltec-${new Date().toISOString().slice(0,10)}.zip`, blob);
+  const ok = await salvarArquivo(`backup-seltec-${sincronizar?'sincronizar-':''}${new Date().toISOString().slice(0,10)}.zip`, blob);
   if (ok) toast(`Backup baixado: ${Object.keys(S.clientes).length} clientes, ${fs.length} faturas` + (faltou ? ` (${faltou} sem PDF guardado)` : ''));
 }
 /* Fatura que já existe no destino: o que está lá vale (status, ajustes, PDF), mas nunca anda para trás.
