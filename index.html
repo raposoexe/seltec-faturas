@@ -247,6 +247,8 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .faixa-f .check{margin-top:8px}
 .nav-mes input[type=month]{font:inherit;font-size:13px;padding:6px 8px;border:1px solid #d9d0c6;border-radius:8px;background:#fff}
 .chip.azul{background:#e6effa;color:#1d5fae}
+.card.item.manual{border-left:3px solid #1d5fae}
+.card.item.manual .campos{margin-top:6px}
 </style>
 </head>
 <body>
@@ -1885,24 +1887,134 @@ function telaFaturas(v){
   $$('[data-desc]', v).forEach(b => b.onclick = () => aplicarDesconto(S.faturas[b.dataset.desc]));
   $$('[data-whats]', v).forEach(a => a.addEventListener('click', () => { const f = S.faturas[a.dataset.whats]; if (f.status==='gerada') setTimeout(()=>mudarStatus(f,'enviada'), 600); }));
 }
+/* ===== Fatura manual: conta Cemig preenchida à mão (foto, print ou sem arquivo) ===== */
+// Foto/print da conta vira PDF de 1 página, para o botão "Ver conta Cemig" e para ir junto no PDF da fatura
+async function imagemParaPdf(file){
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, erro) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => erro(new Error('Não consegui abrir a imagem.')); i.src = url; });
+    const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0,0,cv.width,cv.height); cx.drawImage(img, 0, 0);
+    const jpg = await new Promise(ok => cv.toBlob(b => ok(b), 'image/jpeg', 0.88));
+    const { PDFDocument } = PDFLib, doc = await PDFDocument.create();
+    const im = await doc.embedJpg(new Uint8Array(await jpg.arrayBuffer()));
+    const w = 595, h = Math.round(595 * im.height / im.width);
+    doc.addPage([w, h]).drawImage(im, {x:0, y:0, width:w, height:h});
+    return await doc.save();
+  } finally { URL.revokeObjectURL(url); }
+}
+const ehImagem = f => /^image\//.test(f.type||'') || /\.(jpe?g|png|webp|heic|gif|bmp)$/i.test(f.name||'');
+function novoItemManual(extra={}){
+  const hoje = hojeISO();
+  const it = { id: Math.random().toString(36).slice(2), arquivo: extra.arquivo || 'Fatura manual', estado:'manual', ajuste:{}, driveId:'', bytes: extra.bytes || null, clienteId:'',
+    man: { competencia: somaMes(hoje.slice(0,7), -1), vencimento:'', total:'', kwhCompensado:'', tarifa:'', taxas:'', consumo:'', codigoBarras:'', retida:false, titular:'', obs:'' } };
+  S.lote.unshift(it); return it;
+}
+// Monta o mesmo objeto "cemig" que a leitura do PDF monta, a partir do formulário manual
+function cemigDoManual(it){
+  const m = it.man, cli = S.clientes[it.clienteId];
+  const n = v => (v === '' || v == null) ? null : num(String(v));
+  return { paginasCemig:[0], avisos:['Conta preenchida à mão (fatura manual).'], manual:true,
+    competencia: m.competencia, vencimento: m.vencimento, total: n(m.total) ?? 0, uc: cli?.uc || '', titular: m.titular || cli?.titularCemig || '',
+    classe: cli?.classe || '', itens: [], consumo: n(m.consumo), kwhInjetado: null, kwhCompensado: n(m.kwhCompensado) ?? 0, kwhGD1: 0, kwhGD2: 0,
+    tarifa: n(m.tarifa), taxas: n(m.taxas) ?? 0, taxasDetalhe: n(m.taxas) ? 'informado à mão' : '', saldoGeracao: null, historico: [],
+    codigoBarras: (m.codigoBarras||'').trim(), retida: !!m.retida, obsLeitura: m.obs || '' };
+}
+function faltasManual(it){
+  const m = it.man, f = [];
+  if (!it.clienteId) f.push('cliente');
+  if (!/^\d{4}-\d{2}$/.test(m.competencia||'')) f.push('mês de referência');
+  if (!m.vencimento) f.push('vencimento');
+  if (num(String(m.total||'')) == null) f.push('valor da conta Cemig');
+  if (S.clientes[it.clienteId]?.tipo !== 'sem_fatura'){ if (num(String(m.kwhCompensado||'')) == null) f.push('kWh compensado'); if (num(String(m.tarifa||'')) == null) f.push('tarifa'); }
+  return f;
+}
+function cartaoManual(it, opts){
+  const m = it.man, cli = S.clientes[it.clienteId];
+  const pronto = !faltasManual(it).length;
+  const c = pronto ? calcFatura(cli, cemigDoManual(it), it.ajuste, m.competencia) : null;
+  const dup = cli && S.faturas[`${cli.id}_${m.competencia}`];
+  const campo = (k, rot, tipo='text', extra='') => `<label class="campo">${rot}<input name="${k}" data-m="${k}" id="man_${k}_${it.id}" type="${tipo}" value="${esc(m[k] ?? '')}" ${extra}></label>`;
+  return `<div class="card item manual" data-it="${it.id}" data-manual="1" aria-label="Fatura manual">
+    <div class="lin"><b>${ic('editar')} Fatura manual${it.bytes ? ` · ${esc(it.arquivo)}` : ''}</b><button class="x" data-rem="${it.id}" title="Remover" aria-label="Remover">${ic('x')}</button></div>
+    <p class="muted small">Preencha com os dados da conta Cemig. Os campos com * são obrigatórios. ${it.bytes ? 'A conta anexada vai junto no PDF da fatura e fica no botão "Ver conta Cemig".' : 'Se tiver a foto ou o PDF da conta, anexe abaixo.'}</p>
+    <label class="campo larg">Cliente *<select data-m="cliente" name="cliente" id="man_cliente_${it.id}">${opts(it.clienteId)}</select></label>
+    ${cli ? `<p class="muted small">UC ${esc(cli.uc||'—')} · inst. ${esc(cli.instalacao||'—')} · ${faixaDe(cli)==='controle'?'Acesso Cliente':TIPOS[cli.tipo]||''}${cli.tipo==='venda'?` · desconto ${cli.desconto??30}%`:''}${cli.cobrarTaxas?' · cobra as taxas da Cemig':''}</p>` : ''}
+    <div class="campos">
+      ${campo('competencia','Mês de referência da conta *','month')}
+      ${campo('vencimento','Vencimento da conta *','date')}
+      ${campo('total','Valor total da conta Cemig (R$) *','text','inputmode="decimal" placeholder="ex.: 98,44"')}
+      ${campo('kwhCompensado','Energia compensada (kWh) *','text','inputmode="decimal" placeholder="ex.: 195"')}
+      ${campo('tarifa','Tarifa Cemig com impostos (R$/kWh) *','text','inputmode="decimal" placeholder="ex.: 1,15745198"')}
+      ${campo('taxas','Taxas da Cemig a repassar (R$)','text','inputmode="decimal" placeholder="só se o cliente paga as taxas"')}
+      ${campo('consumo','Consumo do mês (kWh)','text','inputmode="decimal"')}
+      ${campo('codigoBarras','Código de barras (linha digitável)','text','inputmode="numeric" placeholder="83680000001-7 48590138001-7 …"')}
+      ${campo('titular','Titular na conta')}
+      ${campo('obs','Observação')}
+    </div>
+    <label class="check"><input type="checkbox" data-m="retida" name="retida" ${m.retida?'checked':''}> Conta sem código de barras (retida, vai somada na próxima conta)</label>
+    <label class="campo larg">Foto ou PDF da conta (opcional)<input type="file" data-manarq="${it.id}" accept="application/pdf,image/*"></label>
+    ${dup ? `<div class="alerta">Já existe fatura de ${compLabel(m.competencia)} para este cliente (${STATUS[dup.status]?.[0]}). Gerar de novo vai substituí-la.</div>` : ''}
+    <div class="prev">${pronto ? (cli?.tipo==='sem_fatura' ? '<p class="muted">Sem fatura Seltec: só a conta Cemig fica registrada.</p>' : resumoCalc(c)) : `<p class="muted">Falta preencher: ${faltasManual(it).join(', ')}.</p>`}</div>
+    <div class="acoes"><button class="btn" data-gerarman="${it.id}" id="man_gerar_${it.id}" ${pronto?'':'disabled'}>${cli?.tipo==='sem_fatura' ? `Registrar conta Cemig${pronto?` · ${brl(num(String(m.total)))}`:''}` : `Gerar fatura${c?` · ${brl(c.valorAPagar)}`:''}`}</button></div>
+  </div>`;
+}
+function ligarManual(el){
+  $$('[data-manual]', el).forEach(card => {
+    const it = S.lote.find(i => i.id === card.dataset.it); if (!it) return;
+    const atualizar = () => {
+      const pronto = !faltasManual(it).length, cli = S.clientes[it.clienteId];
+      const c = pronto ? calcFatura(cli, cemigDoManual(it), it.ajuste, it.man.competencia) : null;
+      $('.prev', card).innerHTML = pronto ? (cli?.tipo==='sem_fatura' ? '<p class="muted">Sem fatura Seltec: só a conta Cemig fica registrada.</p>' : resumoCalc(c)) : `<p class="muted">Falta preencher: ${faltasManual(it).join(', ')}.</p>`;
+      const b = $('[data-gerarman]', card); b.disabled = !pronto;
+      b.textContent = cli?.tipo==='sem_fatura' ? `Registrar conta Cemig${pronto?` · ${brl(num(String(it.man.total)))}`:''}` : `Gerar fatura${c?` · ${brl(c.valorAPagar)}`:''}`;
+    };
+    $$('[data-m]', card).forEach(inp => {
+      const k = inp.dataset.m;
+      const ev = inp.tagName === 'SELECT' || inp.type === 'checkbox' || inp.type === 'date' || inp.type === 'month' ? 'change' : 'input';
+      inp.addEventListener(ev, () => {
+        if (k === 'cliente'){ if (inp.value === '__novo'){ editarCliente(null, it); return; } it.clienteId = inp.value;
+          const c = S.clientes[it.clienteId]; if (c && !it.man.vencimento && c.diaVencimento) it.man.vencimento = dataNoMes(somaMes(it.man.competencia||hojeISO().slice(0,7), 1), c.diaVencimento);
+          desenharLote(); return; }
+        if (k === 'retida') it.man.retida = inp.checked; else it.man[k] = inp.value;
+        if (k === 'competencia' || k === 'vencimento') { desenharLote(); return; }
+        atualizar();
+      });
+    });
+    const arq = $('[data-manarq]', card);
+    if (arq) arq.onchange = async () => { const f = arq.files[0]; if (!f) return;
+      try { it.bytes = ehImagem(f) ? await imagemParaPdf(f) : new Uint8Array(await f.arrayBuffer()); it.arquivo = f.name; toast('Conta anexada'); desenharLote(); }
+      catch(e){ toast('Não consegui anexar: ' + (e.message||e), 'erro'); } };
+    $('[data-gerarman]', card).onclick = async e => {
+      const falta = faltasManual(it); if (falta.length){ toast('Falta preencher: ' + falta.join(', '), 'erro'); return; }
+      it.cemig = cemigDoManual(it); it.vencimento = it.man.vencimento; it.estado = 'pronto';
+      await gerarItem(it, e.target);
+      const f = S.faturas[it.faturaId];
+      if (f && (it.cemig.codigoBarras || it.cemig.retida)) await gravarFatura({...f, cemigRetida: !!it.cemig.retida, cemigCodigoBarras: it.cemig.codigoBarras || ''});
+    };
+  });
+}
+
 /* ===== Nova fatura ===== */
 function telaNova(v){
   v.innerHTML += `
   <div class="cab"><h1>Nova fatura</h1></div>
   <label class="drop" id="drop">
-    <input type="file" id="arqs" accept="application/pdf" multiple hidden>
+    <input type="file" id="arqs" accept="application/pdf,image/*" multiple hidden>
     <b>Toque para escolher os PDFs das contas da Cemig</b>
-    <span>Pode enviar várias de uma vez. O sistema lê cada conta, encontra o cliente pela unidade consumidora e calcula a fatura.</span>
+    <span>Pode enviar várias de uma vez. O sistema lê cada conta, encontra o cliente pela unidade consumidora e calcula a fatura. Foto ou print da conta (JPG, PNG) também vale: abre um formulário para preencher os dados à mão.</span>
   </label>
+  <div class="acoes"><button class="btn sec" id="novaManual">${ic('editar')} Criar fatura manual</button><span class="muted small">Para conta sem PDF: preencha os dados da conta Cemig e gere a fatura.</span></div>
   <section class="card" id="secDriveNova"></section>
   <div id="lote"></div>`;
   desenharDriveNova();
   const inp = $('#arqs');
   inp.onchange = () => { processarArquivos([...inp.files]); inp.value=''; };
+  $('#novaManual').onclick = () => { novoItemManual(); desenharLote(); $('#lote [data-manual] select')?.focus(); };
   const d = $('#drop');
   d.ondragover = e => { e.preventDefault(); d.classList.add('sobre'); };
   d.ondragleave = () => d.classList.remove('sobre');
-  d.ondrop = e => { e.preventDefault(); d.classList.remove('sobre'); processarArquivos([...e.dataTransfer.files].filter(f=>/pdf$/i.test(f.name)||f.type==='application/pdf')); };
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('sobre'); processarArquivos([...e.dataTransfer.files].filter(f=>/pdf$/i.test(f.name)||f.type==='application/pdf'||ehImagem(f))); };
   desenharLote();
 }
 function desenharDriveNova(lista){
@@ -1931,6 +2043,11 @@ function desenharDriveNova(lista){
 }
 async function processarArquivos(files){
   for (const f of files){
+    if (!f.driveId && ehImagem(f)){
+      try { const it = novoItemManual({arquivo: f.name, bytes: await imagemParaPdf(f)}); it.man.obs = 'Conta enviada como foto/imagem'; }
+      catch(e){ toast(`${f.name}: ${e.message||e}`, 'erro'); }
+      desenharLote(); continue;
+    }
     const item = { id: Math.random().toString(36).slice(2), arquivo: f.name, estado:'lendo', ajuste:{}, driveId: f.driveId || '' };
     S.lote.unshift(item); desenharLote();
     try {
@@ -1989,6 +2106,7 @@ function desenharLote(){
   const el = $('#lote'); if (!el) return;
   const opts = sel => `<option value="">— escolher cliente —</option>` + listaClientes().map(c=>`<option value="${c.id}" ${c.id===sel?'selected':''}>${esc(c.nome)} (${esc(c.uc||'')})</option>`).join('') + `<option value="__novo">Cadastrar cliente novo…</option>`;
   el.innerHTML = S.lote.map(it => {
+    if (it.estado === 'manual') return cartaoManual(it, opts);
     if (it.estado === 'lendo') return `<div class="card item"><b>${esc(it.arquivo)}</b><p class="muted">Lendo o PDF…</p></div>`;
     if (it.estado === 'erro') return `<div class="card item erro"><b>${esc(it.arquivo)}</b><p>${esc(it.erro)}</p><button class="btn sec" data-rem="${it.id}">Remover</button></div>`;
     const cm = it.cemig, cli = S.clientes[it.clienteId];
@@ -2029,6 +2147,7 @@ function desenharLote(){
   $$('[data-rem]', el).forEach(b => b.onclick = () => { S.lote = S.lote.filter(i=>i.id!==b.dataset.rem); desenharLote(); });
   $$('[data-pdf]', el).forEach(b => b.onclick = () => baixarPdf(S.faturas[b.dataset.pdf]));
   $$('[data-gerar]', el).forEach(b => b.onclick = () => gerarItem(S.lote.find(i=>i.id===b.dataset.gerar), b));
+  ligarManual(el);
   const gt = $('#gerarTodas', el); if (gt) gt.onclick = async () => { gt.disabled = true; for (const it of S.lote.filter(i=>i.estado==='pronto' && S.clientes[i.clienteId])) await gerarItem(it); };
   $$('[data-it]', el).forEach(card => {
     const it = S.lote.find(i=>i.id===card.dataset.it);
@@ -2059,12 +2178,12 @@ async function gerarItem(it, botao){
     const bytes = soCemig ? it.bytes : await montarPdf(fatura, cli, it.bytes);
     if (S.assets){
       try {
-        const up1 = await S.assets.upload(new Blob([it.bytes],{type:'application/pdf'}));
-        const up2 = await S.assets.upload(new Blob([bytes],{type:'application/pdf'}));
-        fatura.cemigPdfId = up1.id; fatura.pdfId = up2.id;
+        if (it.bytes){ const up1 = await S.assets.upload(new Blob([it.bytes],{type:'application/pdf'})); fatura.cemigPdfId = up1.id; }
+        if (bytes){ const up2 = await S.assets.upload(new Blob([bytes],{type:'application/pdf'})); fatura.pdfId = up2.id; }
       } catch(e){ toast('PDF gerado, mas não consegui guardá-lo na nuvem ('+e.code+').', 'erro'); }
     }
-    S.pdfMem.set(fatura.id, bytes); S.pdfMem.set('cemig_'+fatura.id, it.bytes);
+    if (bytes) S.pdfMem.set(fatura.id, bytes); if (it.bytes) S.pdfMem.set('cemig_'+fatura.id, it.bytes);
+    if (it.cemig?.manual) fatura.origem = 'manual';
     if (!soCemig && S.mcp && dcfg().salvarSeltec !== false && dcfg().pastaSeltec?.id){
       try { const idS = await salvarSeltecNoDrive(fatura, bytes); if (idS) fatura.driveSeltecId = idS; }
       catch(e){ toast('Fatura gerada, mas não salvei a cópia no Drive. ' + msgDrive(e), 'erro'); }
