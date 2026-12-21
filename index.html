@@ -3146,7 +3146,7 @@ async function restaurarBackup(arq){
     for (const f0 of fs){
       aviso.textContent = `Restaurando faturas… ${++i}/${fs.length}`;
       const atual = S.faturas[f0.id];
-      const {f, usaPdfNovo} = mesclarFatura(f0, atual);
+      const {f, usaPdfNovo} = dados.modo === 'sincronizado' ? {f:{...f0, pdfId: atual?.pdfId, cemigPdfId: atual?.cemigPdfId}, usaPdfNovo:true} : mesclarFatura(f0, atual);
       for (const [tipo, campo, chave] of [['seltec','pdfId', f.id], ['cemig','cemigPdfId','cemig_'+f.id]]){
         const arqPdf = z && z.file(`pdfs/${f.id}_${tipo}.pdf`);
         if (!arqPdf) continue;
