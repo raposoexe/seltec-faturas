@@ -1072,7 +1072,7 @@ async function iniciar(){
 function assinarDados(db){
   S.db = db; S.modo = 'online';
   const timer = setTimeout(() => { if (!S.carregado.c || !S.carregado.f){ S.aviso = 'Os dados ainda não chegaram. Verifique a conexão.'; render(); } }, 10000);
-  const pronto = () => { if (S.carregado.c && S.carregado.f){ clearTimeout(timer); S.aviso=''; setTimeout(conferirRetidas, 4000); } };
+  const pronto = () => { if (S.carregado.c && S.carregado.f){ clearTimeout(timer); S.aviso=''; if (!S.primeiraCarga){ S.primeiraCarga = true; setTimeout(render, 0); } setTimeout(conferirRetidas, 4000); } };
   const erro = e => { clearTimeout(timer); S.aviso = 'Não foi possível ler os dados (' + (e.code||e.message) + ').'; render(); };
   db.collection('clientes').onSnapshot(s => { S.clientes = Object.fromEntries(s.docs.map(d=>[d.id,{...d.data(), id:d.id}])); S.carregado.c=true; pronto(); atualizar(); }, erro);
   db.collection('faturas').onSnapshot(s => { S.faturas = Object.fromEntries(s.docs.map(d=>[d.id,{...d.data(), id:d.id}])); S.carregado.f=true; pronto(); atualizar(); }, erro);
