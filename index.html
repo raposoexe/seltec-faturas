@@ -1597,9 +1597,9 @@ function historicoBusca(todas, de, ate){
 
 /* ===== Vencimentos previstos e contas puxadas do Drive ===== */
 const instLinha = id => { const c = S.clientes[id] || {}; return (c.instalacao || c.uc) ? `<small class="uc-linha">inst. ${esc(c.instalacao||'—')}${c.uc?` · UC ${esc(c.uc)}`:''}</small>` : ''; };
-const FAIXAS = [['venda','Desconto (%)','Gera fatura Seltec com desconto sobre a tarifa'],['controle','Controle clientes','Também com desconto (%), mas são os clientes cadastrados pelo Remarcos'],['permuta','Permuta','Energia trocada por serviço, produto ou propaganda'],['sem_fatura','Não gera fatura','Só acompanhamos a conta Cemig (não sai fatura Seltec)']];
+const FAIXAS = [['venda','Desconto (%)','Gera fatura Seltec com desconto sobre a tarifa'],['controle','Acesso Cliente','Também com desconto (%), mas são os clientes cadastrados pelo Remarcos'],['permuta','Permuta','Energia trocada por serviço, produto ou propaganda'],['sem_fatura','Não gera fatura','Só acompanhamos a conta Cemig (não sai fatura Seltec)']];
 const clienteAtivo = c => !c.encerradaEm;
-// Faixa do cliente: "Controle clientes" é desconto (%) igual, só que dos clientes cadastrados pelo Remarcos
+// Faixa do cliente: "Acesso Cliente" é desconto (%) igual, só que dos clientes cadastrados pelo Remarcos
 const faixaDe = c => c.tipo === 'venda' && c.controleClientes ? 'controle' : c.tipo;
 // Quem paga a conta Cemig, no padrão da planilha: "Seltec" = o Jomar paga e a Seltec reembolsa; "Jomar" = conta dele, sem reembolso
 const pagaSeltec = c => /seltec/i.test(c?.pagadorCemig || '');
@@ -1819,7 +1819,7 @@ function telaReembolsos(v){
 function cartaoCliente(c){
   const ult = faturasDoCliente(c.id)[0];
   return `<button class="card cli" data-ed="${c.id}">
-      <div class="lin"><b>${esc(c.nome)}</b><span class="chip ${c.encerradaEm?'cinza':c.tipo==='permuta'?'roxo':faixaDe(c)==='controle'?'azul':c.tipo==='venda'?'verde':'cinza'}">${c.encerradaEm?'Encerrado':c.usina?'Usina':faixaDe(c)==='controle'?'Controle clientes':TIPOS[c.tipo]||c.tipo}</span></div>
+      <div class="lin"><b>${esc(c.nome)}</b><span class="chip ${c.encerradaEm?'cinza':c.tipo==='permuta'?'roxo':faixaDe(c)==='controle'?'azul':c.tipo==='venda'?'verde':'cinza'}">${c.encerradaEm?'Encerrado':c.usina?'Usina':faixaDe(c)==='controle'?'Acesso Cliente':TIPOS[c.tipo]||c.tipo}</span></div>
       ${entraNoReembolso(c)?'<small class="reemb-tag">Reembolso ao Jomar</small>':''}
       <small>inst. ${esc(c.instalacao||'—')}${c.uc?` · UC ${esc(c.uc)}`:''}</small>
       <small>${c.tipo==='venda'?`desconto ${c.desconto??30}% · `:c.tipo==='permuta'?`${c.permuta?.apuracao==='banco'?'banco de kWh':'limite'} ${c.permuta?.base==='kwh'?fmtN(c.permuta?.limite)+' kWh':brl(c.permuta?.limite)}${c.permuta?.semCobranca?' · sem cobrança':''} · `:''}paga a Cemig: ${esc(limpaPagador(c.pagadorCemig)||'não informado')}</small>
