@@ -2443,7 +2443,7 @@ function blocoServicos(membros, fs){
     ${k.temTotais?'':`<p class="muted small">Os totais desde o início ainda não foram informados: toque em "Ajustar totais" e coloque os valores da planilha.</p>`}
     <div class="credito-box"><span>Crédito em serviços com a Seltec</span><b class="${k.saldo<0?'neg':''}">${brl(k.saldo)}</b>
     <small>${brl(k.inicial)} até ${k.desde?compCurta(somaMes(k.desde,-1)):'o início'} + energia fornecida ${brl(k.energia)} − serviços ${brl(k.usado)}</small>
-    <div class="acoes" style="margin:6px 0 0"><button class="btn" data-serv="${k.dono.id}">${ic('mais')} Lançar serviço</button><button class="btn sec" data-enman="${k.dono.id}">${ic('mais')} Lançar energia à mão</button><button class="btn sec" data-totais="${k.dono.id}">${ic('editar')} Ajustar totais</button></div></div>
+    <div class="acoes" style="margin:6px 0 0"><button class="btn" data-serv="${k.dono.id}">${ic('mais')} Lançar serviço</button><button class="btn sec" data-enman="${k.dono.id}">${ic('mais')} Lançar energia à mão</button><button class="btn sec" data-totais="${k.dono.id}">${ic('editar')} Ajustar totais</button><button class="btn sec" data-relperm="${k.dono.id}">${ic('faturas')} Gerar relatório</button></div></div>
     <h4 class="sub-tab">Energia fornecida pela Seltec${k.desde?` desde ${compCurta(k.desde)}`:''}</h4>
     ${k.energiaLinhas.length ? `<div class="tabwrap"><table class="tab"><thead><tr><th>Mês</th><th>Unidade</th><th>Valor</th><th>Origem</th><th></th></tr></thead><tbody>${k.energiaLinhas.map(l => `<tr><td>${compCurta(l.comp)}</td><td>${nomeU(l.clienteId)}</td><td>${brl(l.valor)}</td>
       <td>${l.origem==='manual' ? `<span class="chip amarelo" title="${esc(l.obs||'')}">à mão</span>${l.auto!=null?` <small class="muted">(automático: ${brl(l.auto)})</small>`:''}` : '<span class="chip verde">automático</span>'}</td>
@@ -2501,14 +2501,85 @@ function detalhePermuta(donoId){
   const temHist = (dono.creditoServicos?.historico||[]).length;
   abrirModal(`<h3>Permuta ${esc(dono.permuta?.grupo || dono.nome)}: mês a mês</h3>
     <p class="small">${temHist ? 'Linhas da planilha até ' + compCurta(somaMes(k.desde,-1)) + ' e, daí em diante, o que a plataforma soma sozinha (energia de cada conta e serviços lançados).' : 'O que a plataforma soma sozinha: energia de cada conta e serviços lançados.'}</p>
-    <div class="tabwrap"><table class="tab detalhe-perm"><thead><tr><th>Fatura vencimento</th><th>Valor injetado</th><th>Conta paga pela Seltec</th><th>Total pago pela Seltec</th><th>Serviço utilizado</th><th>Data</th><th>Diferença</th><th>Saldo</th><th>Origem</th></tr></thead><tbody>
+    <div class="tabwrap"><table class="tab detalhe-perm"><thead><tr><th>Fatura vencimento</th><th>Valor injetado</th><th>Conta paga pela Seltec</th><th>Total pago pela Seltec</th><th>Serviço utilizado</th><th>Data</th><th>Diferença</th><th>Saldo</th></tr></thead><tbody>
     ${ls.map(l => `<tr class="${l.origem==='planilha'?'mut':''}"><td>${esc(l.desc)}</td><td>${l.injetado?brl(l.injetado):''}</td><td>${l.contaSeltec?brl(l.contaSeltec):''}</td><td>${l.total?brl(l.total):''}</td>
-      <td>${l.servico?brl(l.servico):''}</td><td>${l.dataServ?isoParaBR(l.dataServ):''}</td><td class="${l.dif<0?'neg':'pos'}">${brl(l.dif)}</td><td class="${l.acum<0?'neg':''}">${brl(l.acum)}</td><td><small>${l.origem}</small></td></tr>`).join('')}
-    </tbody><tfoot><tr><td>Total</td><td>${brl(t('injetado'))}</td><td>${brl(t('contaSeltec'))}</td><td>${brl(t('total'))}</td><td>${brl(t('servico'))}</td><td></td><td class="${t('dif')<0?'neg':'pos'}">${brl(t('dif'))}</td><td></td><td></td></tr></tfoot></table></div>
+      <td>${l.servico?brl(l.servico):''}</td><td>${l.dataServ?isoParaBR(l.dataServ):''}</td><td class="${l.dif<0?'neg':'pos'}">${brl(l.dif)}</td><td class="${l.acum<0?'neg':''}"><b>${brl(l.acum)}</b></td></tr>`).join('')}
+    </tbody><tfoot><tr><td>Total</td><td>${brl(t('injetado'))}</td><td>${brl(t('contaSeltec'))}</td><td>${brl(t('total'))}</td><td>${brl(t('servico'))}</td><td></td><td class="${t('dif')<0?'neg':'pos'}">${brl(t('dif'))}</td><td></td></tr></tfoot></table></div>
     ${temHist ? '' : '<p class="muted small">A planilha antiga não está guardada aqui; os totais de antes entram pelo "Ajustar totais".</p>'}
-    <div class="acoes"><button class="btn" id="dpF">Fechar</button></div>`);
+    <div class="acoes"><button class="btn sec" id="dpR">${ic('faturas')} Gerar relatório</button><button class="btn" id="dpF">Fechar</button></div>`);
+  $('#dpR').onclick = e => emitirRelatorioPermuta(donoId, e.currentTarget);
   $('#modal .card')?.classList.add('larga');
   $('#dpF').onclick = fecharModal;
+}
+// Relatório completo da permuta por serviços (PDF para enviar ao parceiro), sempre com os dados do momento
+async function relatorioPermutaPdf(donoId){
+  const dono = S.clientes[donoId]; const g = (dono.permuta?.grupo||'').trim().toLowerCase();
+  const membros = g ? listaClientes().filter(c => c.tipo==='permuta' && (c.permuta?.grupo||'').trim().toLowerCase()===g) : [dono];
+  const k = creditoServicosDe(membros, membros.flatMap(m => faturasDoCliente(m.id))); if (!k) return null;
+  const ls = linhasDetalhePermuta(k);
+  const {PDFDocument, StandardFonts, rgb} = PDFLib, doc = await PDFDocument.create();
+  const F = await doc.embedFont(StandardFonts.Helvetica), B = await doc.embedFont(StandardFonts.HelveticaBold);
+  const K = rgb(.11,.1,.09), G = rgb(.4,.37,.35), L = rgb(.87,.84,.8), C1 = rgb(.76,.25,.05), VD = rgb(.25,.5,.15), VM = rgb(.72,.15,.1), FUN = rgb(.98,.96,.93);
+  const limpa = t => String(t ?? '').replace(/[−–—]/g,'-').replace(/[^\x00-\xFF]/g,'');
+  const W = 841.89, H = 595.28, M = 32; let pg, y, folha = 0;
+  const T = (t, x, yy, o={}) => pg.drawText(limpa(t), {x, y: yy, size: o.size||8.5, font: o.bold?B:F, color: o.color||K});
+  const TR = (t, x, yy, o={}) => T(t, x - (o.bold?B:F).widthOfTextAtSize(limpa(t), o.size||8.5), yy, o);
+  let logo = null; try { const lb = await bytesLogo(); logo = await doc.embedPng(lb).catch(() => doc.embedJpg(lb)); } catch(e){}
+  const nomeParceiro = (dono.permuta?.grupo ? dono.permuta.grupo : dono.nome);
+  const emitido = new Date().toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'});
+  // colunas: descrição | injetado | conta Seltec | total pago | serviço | data | diferença | saldo
+  const cols = [{x:M, w:200, t:'Fatura (vencimento - unidade)', a:'l'}, {w:82, t:'Valor injetado'}, {w:82, t:'Conta paga Seltec'}, {w:86, t:'Total pago Seltec'},
+    {w:82, t:'Serviço utilizado'}, {w:62, t:'Data serviço', a:'c'}, {w:80, t:'Diferença'}, {w:80, t:'Saldo'}];
+  let xx = M; cols.forEach(c => { c.x = xx; xx += c.w; });
+  const cab = () => { pg = doc.addPage([W, H]); folha++; y = H - M;
+    if (logo){ const s = 34 / logo.height; pg.drawImage(logo, {x:M, y:y-34, width: logo.width*s, height:34}); }
+    T(`Relatório da permuta · ${nomeParceiro}`, M + 120, y-14, {size:15, bold:true, color:C1});
+    T(`${limpa(S.cfg.empresa || 'Seltec Soluções Elétricas e Tecnológicas')} x ${membros.map(m=>m.nome).join(' · ')}`, M + 120, y-28, {size:8.5, color:G});
+    TR(`Emitido em ${emitido}`, W-M, y-14, {size:8.5, color:G}); TR(`Folha ${folha}`, W-M, y-28, {size:8.5, color:G});
+    y -= 44; pg.drawLine({start:{x:M,y}, end:{x:W-M,y}, thickness:1.2, color:C1}); y -= 10; };
+  const cabTab = () => { pg.drawRectangle({x:M, y:y-16, width:W-2*M, height:18, color:FUN});
+    cols.forEach(c => c.a==='l' ? T(c.t, c.x+4, y-11, {size:8, bold:true, color:G}) : c.a==='c' ? T(c.t, c.x + (c.w - B.widthOfTextAtSize(c.t,8))/2, y-11, {size:8, bold:true, color:G}) : TR(c.t, c.x+c.w-4, y-11, {size:8, bold:true, color:G}));
+    y -= 20; };
+  cab();
+  // resumo
+  const caixas = [['Injetado nas unidades', k.injetadoTotal, K], ['Valor pago pela Seltec', k.pagoTotal, K], ['Serviço utilizado', k.servicosTotal, K], [k.saldo<0?'Diferença negativa':'Diferença positiva', k.saldo, k.saldo<0?VM:VD]];
+  const cw = (W - 2*M - 3*10) / 4;
+  caixas.forEach(([t, v, cor], i) => { const x = M + i*(cw+10); pg.drawRectangle({x, y:y-46, width:cw, height:46, borderColor:L, borderWidth:1, color:rgb(1,1,1)});
+    T(t, x+10, y-15, {size:8.5, color:G}); T(brl(v), x+10, y-35, {size:15, bold:true, color:cor}); });
+  y -= 58;
+  T(`Unidades: ${membros.map(m => `${m.nome} (UC ${m.uc||'-'})`).join('   ·   ')}`, M, y, {size:8, color:G}); y -= 12;
+  T('Diferença positiva = valor que a Seltec já forneceu em energia e ainda não foi usado em serviços (crédito a favor da Seltec).', M, y, {size:8, color:G}); y -= 11;
+  if (k.desde){ T(`Até ${compCurta(somaMes(k.desde,-1))}: valores da planilha de controle. Depois: energia de cada conta Cemig e serviços lançados na plataforma.`, M, y, {size:8, color:G}); y -= 11; }
+  y -= 4;
+  cabTab();
+  for (const l of ls){
+    if (y < M + 40){ cab(); cabTab(); }
+    const v = (n, c) => n ? TR(brl(n), c.x+c.w-4, y-9, {size:8.5}) : null;
+    T(l.desc.length > 46 ? l.desc.slice(0,45)+'…' : l.desc, cols[0].x+4, y-9, {size:8.5});
+    v(l.injetado, cols[1]); v(l.contaSeltec, cols[2]); v(l.total, cols[3]); v(l.servico, cols[4]);
+    if (l.dataServ){ const d = isoParaBR(l.dataServ); T(d, cols[5].x + (cols[5].w - F.widthOfTextAtSize(d,8.5))/2, y-9, {size:8.5}); }
+    TR(brl(l.dif), cols[6].x+cols[6].w-4, y-9, {size:8.5, color: l.dif<0?VM:VD});
+    TR(brl(l.acum), cols[7].x+cols[7].w-4, y-9, {size:8.5, bold:true, color: l.acum<0?VM:K});
+    y -= 15; pg.drawLine({start:{x:M,y:y+3}, end:{x:W-M,y:y+3}, thickness:.5, color:L});
+  }
+  if (y < M + 30){ cab(); }
+  const t = key => r2(ls.reduce((s,l)=>s+l[key],0));
+  pg.drawRectangle({x:M, y:y-16, width:W-2*M, height:18, color:FUN});
+  T('Total', cols[0].x+4, y-11, {size:9, bold:true});
+  [[1,'injetado'],[2,'contaSeltec'],[3,'total'],[4,'servico'],[6,'dif']].forEach(([i,key]) => TR(brl(t(key)), cols[i].x+cols[i].w-4, y-11, {size:9, bold:true, color: key==='dif' ? (t(key)<0?VM:VD) : K}));
+  y -= 34;
+  if (y > M + 20) T('Dúvidas sobre algum lançamento: fale com a Seltec. Este relatório é gerado pela plataforma de faturas e mostra os dados do dia da emissão.', M, y, {size:8, color:G});
+  return await doc.save();
+}
+async function emitirRelatorioPermuta(donoId, botao){
+  if (botao){ botao.disabled = true; botao.textContent = 'Gerando…'; }
+  try {
+    const bytes = await relatorioPermutaPdf(donoId); if (!bytes) return;
+    const d = S.clientes[donoId]; const nome = semAcento(d.permuta?.grupo || d.nome).replace(/[^A-Za-z0-9]+/g,'_');
+    await salvarArquivo(`Relatorio_Permuta_${nome}_${hojeISO()}.pdf`, new Blob([bytes], {type:'application/pdf'}));
+    toast('Relatório gerado');
+  } catch(e){ toast('Não consegui gerar o relatório: ' + (e.message||e), 'erro'); }
+  finally { if (botao){ botao.disabled = false; botao.innerHTML = `${ic('faturas')} Gerar relatório`; } }
 }
 function ajustarTotaisPermuta(dono){
   const cs = dono.creditoServicos || {};
@@ -2580,6 +2651,7 @@ function telaPermutas(v){
   $$('[data-enman]', v).forEach(b => b.onclick = () => editarEnergiaManual(S.clientes[b.dataset.enman]));
   $$('[data-totais]', v).forEach(b => b.onclick = () => ajustarTotaisPermuta(S.clientes[b.dataset.totais]));
   $$('[data-detperm]', v).forEach(b => b.onclick = () => detalhePermuta(b.dataset.detperm));
+  $$('[data-relperm]', v).forEach(b => b.onclick = () => emitirRelatorioPermuta(b.dataset.relperm, b));
   $$('[data-enedit]', v).forEach(b => b.onclick = () => { const [id, ...k] = b.dataset.enedit.split('|'); editarEnergiaManual(S.clientes[id], k.join('|')); });
   $$('[data-servedit]', v).forEach(b => b.onclick = () => { const [id, i] = b.dataset.servedit.split('|'); editarServico(S.clientes[id], +i); });
   $$('[data-servdel]', v).forEach(b => b.onclick = async () => { const [id, i] = b.dataset.servdel.split('|'); const c = S.clientes[id];
