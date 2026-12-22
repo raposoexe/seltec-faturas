@@ -251,6 +251,10 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .card.item.manual .campos{margin-top:6px}
 .sub-tab{font-size:13.5px;margin:12px 0 4px;color:var(--muted,#6b625a)}
 .totais-perm{margin:12px 0 8px}
+.kpi.kpi-btn{font:inherit;text-align:left;cursor:pointer;border:1px solid var(--linha,#e7ded4)}
+.kpi.kpi-btn:hover{border-color:#c9b9a8;background:#fffaf5}
+.detalhe-perm td,.detalhe-perm th{white-space:nowrap;font-variant-numeric:tabular-nums}
+.detalhe-perm tr.mut td{color:#5b5049}
 </style>
 </head>
 <body>
@@ -2419,18 +2423,22 @@ function creditoServicosDe(membros, fs){
     .sort((a,b) => a.comp.localeCompare(b.comp) || (S.clientes[a.clienteId]?.nome||'').localeCompare(S.clientes[b.clienteId]?.nome||''));
   const energia = r2(energiaLinhas.reduce((s,l)=>s+l.valor,0));
   const servicos = dono.servicos || [], usado = r2(servicos.reduce((s,x)=>s+(Number(x.valor)||0),0));
-  const ini = k => Number(cs[k])||0;
+  const hist = cs.historico || [];
+  const somaH = f => r2(hist.reduce((s,h)=>s+f(h),0));
+  const ini = k => hist.length && ['injetadoInicial','pagoInicial','servicosIniciais','saldoInicial'].includes(k)
+    ? ({injetadoInicial: somaH(h=>Number(h.injetado)||0), pagoInicial: somaH(h=>(Number(h.injetado)||0)+(Number(h.contaSeltec)||0)), servicosIniciais: somaH(h=>Number(h.servico)||0),
+        saldoInicial: somaH(h=>(Number(h.injetado)||0)+(Number(h.contaSeltec)||0)-(Number(h.servico)||0))})[k] : Number(cs[k])||0;
   return {dono, membros, inicial: ini('saldoInicial'), desde, energia, energiaLinhas, usado, saldo: r2(ini('saldoInicial') + energia - usado), servicos,
-    injetadoTotal: r2(ini('injetadoInicial') + energia), pagoTotal: r2(ini('pagoInicial') + energia), servicosTotal: r2(ini('servicosIniciais') + usado), temTotais: cs.injetadoInicial != null || cs.pagoInicial != null || cs.servicosIniciais != null};
+    injetadoTotal: r2(ini('injetadoInicial') + energia), pagoTotal: r2(ini('pagoInicial') + energia), servicosTotal: r2(ini('servicosIniciais') + usado), temTotais: hist.length > 0 || cs.injetadoInicial != null || cs.pagoInicial != null || cs.servicosIniciais != null};
 }
 function blocoServicos(membros, fs){
   const k = creditoServicosDe(membros, fs); if (!k) return '';
   const nomeU = id => esc(S.clientes[id]?.nome || id);
   return `<div class="kpis totais-perm">
-      <div class="kpi"><small>Injetado nas ${k.membros.length>1?k.membros.length+' unidades':'unidade'}</small><b>${brl(k.injetadoTotal)}</b><span>energia enviada desde o início</span></div>
-      <div class="kpi"><small>Valor pago pela Seltec</small><b>${brl(k.pagoTotal)}</b><span>tudo que a Seltec forneceu</span></div>
-      <div class="kpi"><small>Serviço utilizado</small><b>${brl(k.servicosTotal)}</b><span>serviços prestados pelo ${esc(k.dono.nome.split(/[ -]/)[0])}</span></div>
-      <div class="kpi ${k.saldo<0?'alerta-kpi':''}"><small>Diferença ${k.saldo<0?'negativa':'positiva'}</small><b>${brl(k.saldo)}</b><span>${k.saldo<0?'Seltec deve em serviços':'a favor da Seltec, em serviços'}</span></div>
+      <button class="kpi kpi-btn" data-detperm="${k.dono.id}" title="Ver mês a mês"><small>Injetado nas ${k.membros.length>1?k.membros.length+' unidades':'unidade'}</small><b>${brl(k.injetadoTotal)}</b><span>energia enviada desde o início · ver mês a mês</span></button>
+      <button class="kpi kpi-btn" data-detperm="${k.dono.id}" title="Ver mês a mês"><small>Valor pago pela Seltec</small><b>${brl(k.pagoTotal)}</b><span>tudo que a Seltec forneceu · ver mês a mês</span></button>
+      <button class="kpi kpi-btn" data-detperm="${k.dono.id}" title="Ver mês a mês"><small>Serviço utilizado</small><b>${brl(k.servicosTotal)}</b><span>serviços prestados pelo ${esc(k.dono.nome.split(/[ -]/)[0])} · ver mês a mês</span></button>
+      <button class="kpi kpi-btn ${k.saldo<0?'alerta-kpi':''}" data-detperm="${k.dono.id}" title="Ver mês a mês"><small>Diferença ${k.saldo<0?'negativa':'positiva'}</small><b>${brl(k.saldo)}</b><span>${k.saldo<0?'Seltec deve em serviços':'a favor da Seltec, em serviços'} · ver mês a mês</span></button>
     </div>
     ${k.temTotais?'':`<p class="muted small">Os totais desde o início ainda não foram informados: toque em "Ajustar totais" e coloque os valores da planilha.</p>`}
     <div class="credito-box"><span>Crédito em serviços com a Seltec</span><b class="${k.saldo<0?'neg':''}">${brl(k.saldo)}</b>
@@ -2469,6 +2477,38 @@ function editarEnergiaManual(dono, chave){
     const v = num(t); if (v == null || v < 0) return toast('Valor inválido', 'erro'); if (!chave && !$('#enM').value) return toast('Escolha o mês', 'erro');
     const ini = dono.creditoServicos?.aPartirDe; if (!chave && ini && $('#enM').value < ini) return toast(`Esse mês é antes de ${compCurta(ini)}, quando o crédito começou a contar (já está no saldo inicial).`, 'erro'); salvar(v); };
   const x = $('#enX'); if (x) x.onclick = () => salvar(null);
+}
+// Linhas mês a mês da permuta por serviços, no formato da planilha: planilha (antes da plataforma) + energia e serviços lançados aqui
+function linhasDetalhePermuta(k){
+  const cs = k.dono.creditoServicos || {};
+  const linhas = (cs.historico || []).map(h => ({data: h.venc, desc: `${isoParaBR(h.venc)} - ${h.unidade}`, injetado: Number(h.injetado)||0, contaSeltec: Number(h.contaSeltec)||0,
+    servico: Number(h.servico)||0, dataServ: h.dataServico || '', origem:'planilha'}));
+  for (const l of k.energiaLinhas){
+    const f = S.faturas[`${l.clienteId}_${l.comp}`]; const venc = f?.cemig?.vencimento || dataNoMes(somaMes(l.comp,1), 1);
+    const un = (S.clientes[l.clienteId]?.nome || '').split(' - ').pop();
+    linhas.push({data: venc, desc: `${isoParaBR(venc)} - ${un}`, injetado: l.valor, contaSeltec: 0, servico: 0, dataServ: '', origem: l.origem === 'manual' ? 'à mão' : 'automático'});
+  }
+  for (const s of k.servicos) linhas.push({data: s.data, desc: `Serviço: ${s.descricao || 'sem descrição'}`, injetado: 0, contaSeltec: 0, servico: Number(s.valor)||0, dataServ: s.data, origem:'serviço'});
+  linhas.sort((a,b) => (a.data||'').localeCompare(b.data||''));
+  let acc = 0; for (const l of linhas){ l.total = r2(l.injetado + l.contaSeltec); l.dif = r2(l.total - l.servico); acc = r2(acc + l.dif); l.acum = acc; }
+  return linhas;
+}
+function detalhePermuta(donoId){
+  const dono = S.clientes[donoId]; const g = (dono.permuta?.grupo||'').trim().toLowerCase();
+  const membros = g ? listaClientes().filter(c => c.tipo==='permuta' && (c.permuta?.grupo||'').trim().toLowerCase()===g) : [dono];
+  const k = creditoServicosDe(membros, membros.flatMap(m => faturasDoCliente(m.id))); if (!k) return;
+  const ls = linhasDetalhePermuta(k); const t = key => r2(ls.reduce((s,l)=>s+l[key],0));
+  const temHist = (dono.creditoServicos?.historico||[]).length;
+  abrirModal(`<h3>Permuta ${esc(dono.permuta?.grupo || dono.nome)}: mês a mês</h3>
+    <p class="small">${temHist ? 'Linhas da planilha até ' + compCurta(somaMes(k.desde,-1)) + ' e, daí em diante, o que a plataforma soma sozinha (energia de cada conta e serviços lançados).' : 'O que a plataforma soma sozinha: energia de cada conta e serviços lançados.'}</p>
+    <div class="tabwrap"><table class="tab detalhe-perm"><thead><tr><th>Fatura vencimento</th><th>Valor injetado</th><th>Conta paga pela Seltec</th><th>Total pago pela Seltec</th><th>Serviço utilizado</th><th>Data</th><th>Diferença</th><th>Saldo</th><th>Origem</th></tr></thead><tbody>
+    ${ls.map(l => `<tr class="${l.origem==='planilha'?'mut':''}"><td>${esc(l.desc)}</td><td>${l.injetado?brl(l.injetado):''}</td><td>${l.contaSeltec?brl(l.contaSeltec):''}</td><td>${l.total?brl(l.total):''}</td>
+      <td>${l.servico?brl(l.servico):''}</td><td>${l.dataServ?isoParaBR(l.dataServ):''}</td><td class="${l.dif<0?'neg':'pos'}">${brl(l.dif)}</td><td class="${l.acum<0?'neg':''}">${brl(l.acum)}</td><td><small>${l.origem}</small></td></tr>`).join('')}
+    </tbody><tfoot><tr><td>Total</td><td>${brl(t('injetado'))}</td><td>${brl(t('contaSeltec'))}</td><td>${brl(t('total'))}</td><td>${brl(t('servico'))}</td><td></td><td class="${t('dif')<0?'neg':'pos'}">${brl(t('dif'))}</td><td></td><td></td></tr></tfoot></table></div>
+    ${temHist ? '' : '<p class="muted small">A planilha antiga não está guardada aqui; os totais de antes entram pelo "Ajustar totais".</p>'}
+    <div class="acoes"><button class="btn" id="dpF">Fechar</button></div>`);
+  $('#modal .card')?.classList.add('larga');
+  $('#dpF').onclick = fecharModal;
 }
 function ajustarTotaisPermuta(dono){
   const cs = dono.creditoServicos || {};
@@ -2539,6 +2579,7 @@ function telaPermutas(v){
   $$('[data-serv]', v).forEach(b => b.onclick = () => lancarServico(S.clientes[b.dataset.serv]));
   $$('[data-enman]', v).forEach(b => b.onclick = () => editarEnergiaManual(S.clientes[b.dataset.enman]));
   $$('[data-totais]', v).forEach(b => b.onclick = () => ajustarTotaisPermuta(S.clientes[b.dataset.totais]));
+  $$('[data-detperm]', v).forEach(b => b.onclick = () => detalhePermuta(b.dataset.detperm));
   $$('[data-enedit]', v).forEach(b => b.onclick = () => { const [id, ...k] = b.dataset.enedit.split('|'); editarEnergiaManual(S.clientes[id], k.join('|')); });
   $$('[data-servedit]', v).forEach(b => b.onclick = () => { const [id, i] = b.dataset.servedit.split('|'); editarServico(S.clientes[id], +i); });
   $$('[data-servdel]', v).forEach(b => b.onclick = async () => { const [id, i] = b.dataset.servdel.split('|'); const c = S.clientes[id];
