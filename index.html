@@ -250,6 +250,7 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .card.item.manual{border-left:3px solid #1d5fae}
 .card.item.manual .campos{margin-top:6px}
 .sub-tab{font-size:13.5px;margin:12px 0 4px;color:var(--muted,#6b625a)}
+.totais-perm{margin:12px 0 8px}
 </style>
 </head>
 <body>
@@ -2418,14 +2419,23 @@ function creditoServicosDe(membros, fs){
     .sort((a,b) => a.comp.localeCompare(b.comp) || (S.clientes[a.clienteId]?.nome||'').localeCompare(S.clientes[b.clienteId]?.nome||''));
   const energia = r2(energiaLinhas.reduce((s,l)=>s+l.valor,0));
   const servicos = dono.servicos || [], usado = r2(servicos.reduce((s,x)=>s+(Number(x.valor)||0),0));
-  return {dono, membros, inicial: Number(cs.saldoInicial)||0, desde, energia, energiaLinhas, usado, saldo: r2((Number(cs.saldoInicial)||0) + energia - usado), servicos};
+  const ini = k => Number(cs[k])||0;
+  return {dono, membros, inicial: ini('saldoInicial'), desde, energia, energiaLinhas, usado, saldo: r2(ini('saldoInicial') + energia - usado), servicos,
+    injetadoTotal: r2(ini('injetadoInicial') + energia), pagoTotal: r2(ini('pagoInicial') + energia), servicosTotal: r2(ini('servicosIniciais') + usado), temTotais: cs.injetadoInicial != null || cs.pagoInicial != null || cs.servicosIniciais != null};
 }
 function blocoServicos(membros, fs){
   const k = creditoServicosDe(membros, fs); if (!k) return '';
   const nomeU = id => esc(S.clientes[id]?.nome || id);
-  return `<div class="credito-box"><span>Crédito em serviços com a Seltec</span><b class="${k.saldo<0?'neg':''}">${brl(k.saldo)}</b>
+  return `<div class="kpis totais-perm">
+      <div class="kpi"><small>Injetado nas ${k.membros.length>1?k.membros.length+' unidades':'unidade'}</small><b>${brl(k.injetadoTotal)}</b><span>energia enviada desde o início</span></div>
+      <div class="kpi"><small>Valor pago pela Seltec</small><b>${brl(k.pagoTotal)}</b><span>tudo que a Seltec forneceu</span></div>
+      <div class="kpi"><small>Serviço utilizado</small><b>${brl(k.servicosTotal)}</b><span>serviços prestados pelo ${esc(k.dono.nome.split(/[ -]/)[0])}</span></div>
+      <div class="kpi ${k.saldo<0?'alerta-kpi':''}"><small>Diferença ${k.saldo<0?'negativa':'positiva'}</small><b>${brl(k.saldo)}</b><span>${k.saldo<0?'Seltec deve em serviços':'a favor da Seltec, em serviços'}</span></div>
+    </div>
+    ${k.temTotais?'':`<p class="muted small">Os totais desde o início ainda não foram informados: toque em "Ajustar totais" e coloque os valores da planilha.</p>`}
+    <div class="credito-box"><span>Crédito em serviços com a Seltec</span><b class="${k.saldo<0?'neg':''}">${brl(k.saldo)}</b>
     <small>${brl(k.inicial)} até ${k.desde?compCurta(somaMes(k.desde,-1)):'o início'} + energia fornecida ${brl(k.energia)} − serviços ${brl(k.usado)}</small>
-    <div class="acoes" style="margin:6px 0 0"><button class="btn" data-serv="${k.dono.id}">${ic('mais')} Lançar serviço</button><button class="btn sec" data-enman="${k.dono.id}">${ic('mais')} Lançar energia à mão</button></div></div>
+    <div class="acoes" style="margin:6px 0 0"><button class="btn" data-serv="${k.dono.id}">${ic('mais')} Lançar serviço</button><button class="btn sec" data-enman="${k.dono.id}">${ic('mais')} Lançar energia à mão</button><button class="btn sec" data-totais="${k.dono.id}">${ic('editar')} Ajustar totais</button></div></div>
     <h4 class="sub-tab">Energia fornecida pela Seltec${k.desde?` desde ${compCurta(k.desde)}`:''}</h4>
     ${k.energiaLinhas.length ? `<div class="tabwrap"><table class="tab"><thead><tr><th>Mês</th><th>Unidade</th><th>Valor</th><th>Origem</th><th></th></tr></thead><tbody>${k.energiaLinhas.map(l => `<tr><td>${compCurta(l.comp)}</td><td>${nomeU(l.clienteId)}</td><td>${brl(l.valor)}</td>
       <td>${l.origem==='manual' ? `<span class="chip amarelo" title="${esc(l.obs||'')}">à mão</span>${l.auto!=null?` <small class="muted">(automático: ${brl(l.auto)})</small>`:''}` : '<span class="chip verde">automático</span>'}</td>
@@ -2459,6 +2469,20 @@ function editarEnergiaManual(dono, chave){
     const v = num(t); if (v == null || v < 0) return toast('Valor inválido', 'erro'); if (!chave && !$('#enM').value) return toast('Escolha o mês', 'erro');
     const ini = dono.creditoServicos?.aPartirDe; if (!chave && ini && $('#enM').value < ini) return toast(`Esse mês é antes de ${compCurta(ini)}, quando o crédito começou a contar (já está no saldo inicial).`, 'erro'); salvar(v); };
   const x = $('#enX'); if (x) x.onclick = () => salvar(null);
+}
+function ajustarTotaisPermuta(dono){
+  const cs = dono.creditoServicos || {};
+  const campo = (id, rot, val, dica='') => `<label class="campo">${rot}<input id="${id}" inputmode="decimal" value="${val==null||val===''?'':fmtN(Number(val),2)}" placeholder="${dica}"></label>`;
+  abrirModal(`<h3>Totais da permuta até ${cs.aPartirDe?compCurta(somaMes(cs.aPartirDe,-1)):'o início do controle'}</h3>
+    <p class="small">Coloque os valores da planilha <b>antes</b> do mês em que a plataforma começou a contar. Daí para frente a plataforma soma sozinha a energia de cada mês e os serviços lançados.</p>
+    <div class="campos">${campo('ttI','Injetado nas unidades (R$)', cs.injetadoInicial)}${campo('ttP','Valor pago pela Seltec (R$)', cs.pagoInicial)}
+      ${campo('ttS','Serviço utilizado (R$)', cs.servicosIniciais)}${campo('ttD','Diferença / crédito (R$)', cs.saldoInicial)}
+      <label class="campo">A plataforma conta a partir de<input type="month" id="ttM" value="${esc(cs.aPartirDe||'')}"></label></div>
+    <div class="acoes"><button class="btn sec" id="ttC">Cancelar</button><button class="btn" id="ttS2">Salvar</button></div>`);
+  $('#ttC').onclick = fecharModal;
+  $('#ttS2').onclick = async () => { const n = id => { const t = $('#'+id).value.trim(); return t ? num(t) : null; };
+    const novo = {...cs, injetadoInicial: n('ttI'), pagoInicial: n('ttP'), servicosIniciais: n('ttS'), saldoInicial: n('ttD') ?? 0, aPartirDe: $('#ttM').value || cs.aPartirDe || ''};
+    await gravarCliente({...dono, creditoServicos: novo, atualizadoEm: new Date().toISOString()}); fecharModal(); toast('Totais atualizados'); render(); };
 }
 function editarServico(c, i){
   const s = (c.servicos||[])[i]; if (!s) return;
@@ -2514,6 +2538,7 @@ function telaPermutas(v){
   $$('[data-ed]', v).forEach(b => b.onclick = () => editarCliente(S.clientes[b.dataset.ed]));
   $$('[data-serv]', v).forEach(b => b.onclick = () => lancarServico(S.clientes[b.dataset.serv]));
   $$('[data-enman]', v).forEach(b => b.onclick = () => editarEnergiaManual(S.clientes[b.dataset.enman]));
+  $$('[data-totais]', v).forEach(b => b.onclick = () => ajustarTotaisPermuta(S.clientes[b.dataset.totais]));
   $$('[data-enedit]', v).forEach(b => b.onclick = () => { const [id, ...k] = b.dataset.enedit.split('|'); editarEnergiaManual(S.clientes[id], k.join('|')); });
   $$('[data-servedit]', v).forEach(b => b.onclick = () => { const [id, i] = b.dataset.servedit.split('|'); editarServico(S.clientes[id], +i); });
   $$('[data-servdel]', v).forEach(b => b.onclick = async () => { const [id, i] = b.dataset.servdel.split('|'); const c = S.clientes[id];
