@@ -2454,7 +2454,7 @@ function aplicarDesconto(f){
 function controleKwhDe(c){
   const p = c.permuta || {}; if (p.apuracao !== 'banco') return null;
   const lim = Number(p.limite)||0, neg = !!p.bancoNegativo;
-  const hist = (p.historicoKwh || []).map(h => ({periodo: h.periodo, venc: h.venc, valorFatura: Number(h.valorFatura)||0, kwh: Number(h.kwh)||0, origem:'planilha'}));
+  const hist = (p.historicoKwh || []).map(h => ({periodo: h.periodo, venc: h.venc, valorFatura: Number(h.valorFatura)||0, kwh: h.kwh == null || h.kwh === '' ? null : Number(h.kwh)||0, origem:'planilha'}));
   const ini = p.bancoInicio || '';
   const plat = faturasDoCliente(c.id).filter(f => (f.competencia||'') >= ini && f.status !== 'cancelada')
     .sort((a,b) => (a.competencia||'').localeCompare(b.competencia||''))
@@ -2462,11 +2462,13 @@ function controleKwhDe(c){
       valorFatura: Number(f.cemig?.total)||0, kwh: Number(f.calc?.usoMedida ?? f.cemig?.kwhCompensado) || 0, origem:'conta', faturaId: f.id}));
   const linhas = [...hist, ...plat];
   let saldo = hist.length ? 0 : (Number(p.saldoInicialKwh)||0);
-  for (const l of linhas){ l.dif = r2(l.kwh - lim); saldo = r2(saldo + lim - l.kwh); if (!neg && saldo < 0) saldo = 0; l.saldo = saldo; }
-  const n = linhas.length, tot = r2(linhas.reduce((s,l)=>s+l.kwh,0));
+  // linha sem kWh (ex.: mês antes do controle começar) aparece, mas não entra na conta
+  for (const l of linhas){ if (l.kwh == null){ l.dif = null; l.saldo = saldo; continue; } l.dif = r2(l.kwh - lim); saldo = r2(saldo + lim - l.kwh); if (!neg && saldo < 0) saldo = 0; l.saldo = saldo; }
+  const comKwh = linhas.filter(l => l.kwh != null);
+  const n = comKwh.length, tot = r2(comKwh.reduce((s,l)=>s+l.kwh,0));
   return {c, p, lim, neg, linhas, saldo, n, totalKwh: tot, permitido: r2(lim * n), media: n ? r2(tot / n) : 0,
-    acima: linhas.filter(l => l.kwh > lim).length, ult: linhas[n-1] || null,
-    ult3: n ? r2(linhas.slice(-3).reduce((s,l)=>s+l.kwh,0) / Math.min(3, n)) : 0, inicial: hist.length ? null : (Number(p.saldoInicialKwh)||0)};
+    acima: comKwh.filter(l => l.kwh > lim).length, ult: comKwh[n-1] || null,
+    ult3: n ? r2(comKwh.slice(-3).reduce((s,l)=>s+l.kwh,0) / Math.min(3, n)) : 0, inicial: hist.length ? null : (Number(p.saldoInicialKwh)||0)};
 }
 const kwhTxt = v => `${fmtN(Math.abs(v))} kWh`;
 function blocoBanco(membros, fs){
@@ -2486,8 +2488,8 @@ function detalheKwh(cid){
   abrirModal(`<h3>${esc(k.c.nome)}: controle de kWh</h3>
     <p class="small">Limite de ${fmtN(k.lim)} kWh por mês. O que passa ou sobra vai somando para os meses seguintes${k.neg?' (a sobra vira crédito e o que passa vira dívida em kWh)':' (a sobra fica guardada; o que passa sai da sobra)'}.</p>
     <div class="tabwrap"><table class="tab detalhe-perm"><thead><tr><th>Período</th><th>Valor da conta</th><th>Vencimento</th><th>kWh gasto</th><th>Passou (+) / sobrou (−)</th><th>Saldo acumulado</th></tr></thead><tbody>
-    ${k.linhas.map(l => `<tr class="${l.origem==='planilha'?'mut':''}"><td>${esc(l.periodo)}</td><td>${l.valorFatura?brl(l.valorFatura):''}</td><td>${l.venc?isoParaBR(l.venc):''}</td><td>${fmtN(l.kwh)}</td>
-      <td class="${l.dif>0?'neg':'pos'}">${l.dif>0?'+':''}${fmtN(l.dif)}</td><td class="${l.saldo<0?'neg':'pos'}"><b>${l.saldo<0?'devendo':'sobrando'} ${kwhTxt(l.saldo)}</b></td></tr>`).join('')}
+    ${k.linhas.map(l => `<tr class="${l.origem==='planilha'?'mut':''}"><td>${esc(l.periodo)}</td><td>${l.valorFatura?brl(l.valorFatura):''}</td><td>${l.venc?isoParaBR(l.venc):''}</td><td>${l.kwh==null?'<span class="muted">sem kWh</span>':fmtN(l.kwh)}</td>
+      <td class="${l.dif>0?'neg':'pos'}">${l.dif==null?'':(l.dif>0?'+':'')+fmtN(l.dif)}</td><td class="${l.saldo<0?'neg':'pos'}"><b>${l.saldo<0?'devendo':'sobrando'} ${kwhTxt(l.saldo)}</b></td></tr>`).join('')}
     </tbody><tfoot><tr><td>Total (${k.n} meses)</td><td>${brl(r2(k.linhas.reduce((s,l)=>s+l.valorFatura,0)))}</td><td></td><td>${fmtN(k.totalKwh)}</td><td class="${k.totalKwh>k.permitido?'neg':'pos'}">${k.totalKwh-k.permitido>0?'+':''}${fmtN(r2(k.totalKwh-k.permitido))}</td><td class="${k.saldo<0?'neg':'pos'}"><b>${k.saldo<0?'devendo':'sobrando'} ${kwhTxt(k.saldo)}</b></td></tr></tfoot></table></div>
     <p class="muted small">Média ${fmtN(k.media)} kWh/mês · últimos 3 meses ${fmtN(k.ult3)} kWh/mês · ${k.acima} de ${k.n} meses acima do limite.</p>
     <div class="acoes"><button class="btn sec" id="dkR">${ic('faturas')} Gerar relatório</button><button class="btn" id="dkF">Fechar</button></div>`);
@@ -2529,8 +2531,8 @@ async function relatorioKwhPdf(cid){
     T(l.periodo, cols[0].x+4, y-9, {size:8.5});
     if (l.valorFatura) TR(brl(l.valorFatura), cols[1].x+cols[1].w-4, y-9, {size:8.5});
     if (l.venc){ const d = isoParaBR(l.venc); T(d, cols[2].x+(cols[2].w-F.widthOfTextAtSize(d,8.5))/2, y-9, {size:8.5}); }
-    TR(fmtN(l.kwh), cols[3].x+cols[3].w-4, y-9, {size:8.5});
-    TR(`${l.dif>0?'passou ':'sobrou '}${fmtN(Math.abs(l.dif))}`, cols[4].x+cols[4].w-4, y-9, {size:8.5, color: l.dif>0?VM:VD});
+    TR(l.kwh==null ? '-' : fmtN(l.kwh), cols[3].x+cols[3].w-4, y-9, {size:8.5});
+    if (l.dif != null) TR(`${l.dif>0?'passou ':'sobrou '}${fmtN(Math.abs(l.dif))}`, cols[4].x+cols[4].w-4, y-9, {size:8.5, color: l.dif>0?VM:VD});
     TR(`${l.saldo<0?'devendo':'sobrando'} ${kwhTxt(l.saldo)}`, cols[5].x+cols[5].w-4, y-9, {size:8.5, bold:true, color: l.saldo<0?VM:VD});
     y -= 15; pg.drawLine({start:{x:M,y:y+3}, end:{x:W-M,y:y+3}, thickness:.5, color:L});
   }
