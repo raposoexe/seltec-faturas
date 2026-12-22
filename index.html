@@ -249,6 +249,7 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .chip.azul{background:#e6effa;color:#1d5fae}
 .card.item.manual{border-left:3px solid #1d5fae}
 .card.item.manual .campos{margin-top:6px}
+.sub-tab{font-size:13.5px;margin:12px 0 4px;color:var(--muted,#6b625a)}
 </style>
 </head>
 <body>
@@ -2406,16 +2407,69 @@ function blocoBanco(membros, fs){
 function creditoServicosDe(membros, fs){
   const dono = membros.find(m => m.creditoServicos); if (!dono) return null;
   const cs = dono.creditoServicos, desde = cs.aPartirDe || '';
-  const energia = r2(fs.filter(f => (f.competencia||'') >= desde).reduce((s,f)=>s+(f.calc?.utilizado||0),0));
+  const man = dono.energiaManual || {};
+  // Energia fornecida por unidade e mês: automática (fatura) ou digitada à mão (sobrescreve, ou cobre mês sem conta)
+  const linhas = {};
+  for (const f of fs) if ((f.competencia||'') >= desde && f.status !== 'cancelada'){
+    const k = `${f.clienteId}|${f.competencia}`; linhas[k] = {k, clienteId:f.clienteId, comp:f.competencia, auto: r2(f.calc?.utilizado||0), faturaId:f.id}; }
+  for (const [k, m] of Object.entries(man)){ const [clienteId, comp] = k.split('|'); if (comp < desde) continue;
+    linhas[k] = {...(linhas[k] || {k, clienteId, comp, auto:null}), manual: Number(m.valor)||0, obs: m.obs || ''}; }
+  const energiaLinhas = Object.values(linhas).map(l => ({...l, valor: l.manual ?? l.auto ?? 0, origem: l.manual != null ? 'manual' : 'automático'}))
+    .sort((a,b) => a.comp.localeCompare(b.comp) || (S.clientes[a.clienteId]?.nome||'').localeCompare(S.clientes[b.clienteId]?.nome||''));
+  const energia = r2(energiaLinhas.reduce((s,l)=>s+l.valor,0));
   const servicos = dono.servicos || [], usado = r2(servicos.reduce((s,x)=>s+(Number(x.valor)||0),0));
-  return {dono, inicial: Number(cs.saldoInicial)||0, desde, energia, usado, saldo: r2((Number(cs.saldoInicial)||0) + energia - usado), servicos};
+  return {dono, membros, inicial: Number(cs.saldoInicial)||0, desde, energia, energiaLinhas, usado, saldo: r2((Number(cs.saldoInicial)||0) + energia - usado), servicos};
 }
 function blocoServicos(membros, fs){
   const k = creditoServicosDe(membros, fs); if (!k) return '';
+  const nomeU = id => esc(S.clientes[id]?.nome || id);
   return `<div class="credito-box"><span>Crédito em serviços com a Seltec</span><b class="${k.saldo<0?'neg':''}">${brl(k.saldo)}</b>
     <small>${brl(k.inicial)} até ${k.desde?compCurta(somaMes(k.desde,-1)):'o início'} + energia fornecida ${brl(k.energia)} − serviços ${brl(k.usado)}</small>
-    <button class="btn" data-serv="${k.dono.id}">${ic('mais')} Lançar serviço</button></div>
-    ${k.servicos.length?`<div class="tabwrap"><table class="tab"><thead><tr><th>Data</th><th>Serviço</th><th>Valor</th><th></th></tr></thead><tbody>${k.servicos.map((s,i)=>`<tr><td>${isoParaBR(s.data)}</td><td>${esc(s.descricao||'')}</td><td>${brl(Number(s.valor)||0)}</td><td><button class="mini-btn" data-servdel="${k.dono.id}|${i}" title="Apagar">${ic('lixo')}</button></td></tr>`).join('')}</tbody></table></div>`:''}`;
+    <div class="acoes" style="margin:6px 0 0"><button class="btn" data-serv="${k.dono.id}">${ic('mais')} Lançar serviço</button><button class="btn sec" data-enman="${k.dono.id}">${ic('mais')} Lançar energia à mão</button></div></div>
+    <h4 class="sub-tab">Energia fornecida pela Seltec${k.desde?` desde ${compCurta(k.desde)}`:''}</h4>
+    ${k.energiaLinhas.length ? `<div class="tabwrap"><table class="tab"><thead><tr><th>Mês</th><th>Unidade</th><th>Valor</th><th>Origem</th><th></th></tr></thead><tbody>${k.energiaLinhas.map(l => `<tr><td>${compCurta(l.comp)}</td><td>${nomeU(l.clienteId)}</td><td>${brl(l.valor)}</td>
+      <td>${l.origem==='manual' ? `<span class="chip amarelo" title="${esc(l.obs||'')}">à mão</span>${l.auto!=null?` <small class="muted">(automático: ${brl(l.auto)})</small>`:''}` : '<span class="chip verde">automático</span>'}</td>
+      <td><button class="mini-btn" data-enedit="${k.dono.id}|${l.k}" aria-label="Editar valor">${ic('editar')}</button></td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>Total</td><td></td><td>${brl(k.energia)}</td><td></td><td></td></tr></tfoot></table></div>`
+      : '<p class="muted small">Nenhuma energia lançada ainda. Se a conta de algum mês não foi puxada, use "Lançar energia à mão".</p>'}
+    <h4 class="sub-tab">Serviços prestados</h4>
+    ${k.servicos.length?`<div class="tabwrap"><table class="tab"><thead><tr><th>Data</th><th>Serviço</th><th>Valor</th><th></th></tr></thead><tbody>${k.servicos.map((s,i)=>`<tr><td>${isoParaBR(s.data)}</td><td>${esc(s.descricao||'')}</td><td>${brl(Number(s.valor)||0)}</td><td><button class="mini-btn" data-servedit="${k.dono.id}|${i}" aria-label="Editar serviço">${ic('editar')}</button><button class="mini-btn" data-servdel="${k.dono.id}|${i}" aria-label="Apagar serviço">${ic('lixo')}</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted small">Nenhum serviço lançado.</p>'}`;
+}
+// Lançar/editar energia à mão: um valor por unidade e mês (vazio = volta ao automático)
+function editarEnergiaManual(dono, chave){
+  const membros = listaClientes().filter(c => (c.permuta?.grupo||'').trim().toLowerCase() === (dono.permuta?.grupo||'').trim().toLowerCase() && c.tipo === 'permuta');
+  const lista = membros.length ? membros : [dono];
+  const [cid0, comp0] = (chave || '').split('|');
+  const atual = chave ? (dono.energiaManual||{})[chave] : null;
+  const f0 = chave ? S.faturas[`${cid0}_${comp0}`] : null;
+  abrirModal(`<h3>${chave ? 'Editar energia do mês' : 'Lançar energia à mão'}</h3>
+    <p class="small">Use quando a conta de um mês não foi puxada ou o valor automático está errado. O valor entra no crédito em serviços${chave?'; deixe em branco para voltar ao valor automático':''}.</p>
+    <div class="campos"><label class="campo">Unidade<select id="enU" ${chave?'disabled':''}>${lista.map(c=>`<option value="${c.id}" ${c.id===(cid0||dono.id)?'selected':''}>${esc(c.nome)}</option>`).join('')}</select></label>
+      <label class="campo">Mês de referência<input type="month" id="enM" value="${comp0 || somaMes(hojeISO().slice(0,7),-1)}" ${chave?'disabled':''}></label>
+      <label class="campo">Valor da energia (R$)<input id="enV" inputmode="decimal" value="${atual ? fmtN(atual.valor,2) : ''}" placeholder="${f0 ? 'automático: ' + fmtN(f0.calc?.utilizado||0,2) : 'ex.: 1.250,00'}"></label>
+      <label class="campo">Observação<input id="enO" value="${esc(atual?.obs||'')}" placeholder="ex.: conta de nov/26 não puxada"></label></div>
+    <div class="acoes"><button class="btn sec" id="enC">Cancelar</button>${atual?'<button class="btn sec" id="enX">Voltar ao automático</button>':''}<button class="btn" id="enS">Salvar</button></div>`);
+  $('#enC').onclick = fecharModal;
+  const salvar = async valor => {
+    const k = chave || `${$('#enU').value}|${$('#enM').value}`;
+    const em = {...(dono.energiaManual||{})};
+    if (valor == null) delete em[k]; else em[k] = {valor, obs: $('#enO').value.trim(), em: new Date().toISOString()};
+    await gravarCliente({...dono, energiaManual: em, atualizadoEm: new Date().toISOString()}); fecharModal(); toast(valor == null ? 'Voltou ao valor automático' : 'Energia lançada'); render(); };
+  $('#enS').onclick = () => { const t = $('#enV').value.trim(); if (!t){ if (chave) return salvar(null); return toast('Informe o valor', 'erro'); }
+    const v = num(t); if (v == null || v < 0) return toast('Valor inválido', 'erro'); if (!chave && !$('#enM').value) return toast('Escolha o mês', 'erro');
+    const ini = dono.creditoServicos?.aPartirDe; if (!chave && ini && $('#enM').value < ini) return toast(`Esse mês é antes de ${compCurta(ini)}, quando o crédito começou a contar (já está no saldo inicial).`, 'erro'); salvar(v); };
+  const x = $('#enX'); if (x) x.onclick = () => salvar(null);
+}
+function editarServico(c, i){
+  const s = (c.servicos||[])[i]; if (!s) return;
+  abrirModal(`<h3>Editar serviço</h3>
+    <div class="campos"><label class="campo">Data<input type="date" id="svD" value="${esc(s.data||'')}"></label><label class="campo">Valor (R$)<input id="svV" inputmode="decimal" value="${fmtN(Number(s.valor)||0,2)}"></label></div>
+    <label class="campo">Serviço realizado<input id="svT" value="${esc(s.descricao||'')}"></label>
+    <div class="acoes"><button class="btn sec" id="svC">Cancelar</button><button class="btn" id="svS">Salvar</button></div>`);
+  $('#svC').onclick = fecharModal;
+  $('#svS').onclick = async () => { const valor = num($('#svV').value); if (!(valor > 0)) return toast('Informe o valor do serviço', 'erro');
+    const servicos = [...c.servicos]; servicos[i] = {...s, data: $('#svD').value, descricao: $('#svT').value.trim(), valor, editadoEm: new Date().toISOString()};
+    await gravarCliente({...c, servicos}); fecharModal(); toast('Serviço atualizado'); render(); };
 }
 function lancarServico(c){
   abrirModal(`<h3>Lançar serviço de ${esc(c.nome)}</h3><p class="small">O valor do serviço abate do crédito que ele tem com a Seltec.</p>
@@ -2459,6 +2513,9 @@ function telaPermutas(v){
     </section>`; }).join('') || '<div class="vazio">Nenhum cliente de permuta. Em <a href="#clientes">Clientes</a>, marque o tipo "Permuta" e defina as regras.</div>'}`;
   $$('[data-ed]', v).forEach(b => b.onclick = () => editarCliente(S.clientes[b.dataset.ed]));
   $$('[data-serv]', v).forEach(b => b.onclick = () => lancarServico(S.clientes[b.dataset.serv]));
+  $$('[data-enman]', v).forEach(b => b.onclick = () => editarEnergiaManual(S.clientes[b.dataset.enman]));
+  $$('[data-enedit]', v).forEach(b => b.onclick = () => { const [id, ...k] = b.dataset.enedit.split('|'); editarEnergiaManual(S.clientes[id], k.join('|')); });
+  $$('[data-servedit]', v).forEach(b => b.onclick = () => { const [id, i] = b.dataset.servedit.split('|'); editarServico(S.clientes[id], +i); });
   $$('[data-servdel]', v).forEach(b => b.onclick = async () => { const [id, i] = b.dataset.servdel.split('|'); const c = S.clientes[id];
     if (!(await confirmar('Apagar este lançamento de serviço?', 'Apagar'))) return;
     const servicos = (c.servicos||[]).filter((_, k) => k !== +i); await gravarCliente({...c, servicos}); render(); });
