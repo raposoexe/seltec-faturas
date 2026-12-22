@@ -257,6 +257,30 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .detalhe-perm tr.mut td{color:#5b5049}
 .abertos-card{border-left:3px solid #d9a21b}
 .alerta.deve-mais{margin:6px 0 2px;font-size:13px}
+
+/* 22/12: ambientes, avisos, seletor de mês */
+.amb-sw{display:inline-flex;background:#f3eee8;border-radius:9px;padding:3px;gap:2px;margin-right:10px}
+.amb-sw button{font:inherit;font-size:12.5px;font-weight:600;border:0;background:transparent;color:#5b5049;border-radius:7px;padding:5px 10px;cursor:pointer}
+.amb-sw button.on{background:#fff;color:var(--verde,#b8540e);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+body.amb-acesso .amb-sw button.on{color:#1d5fae}
+body.amb-acesso header{box-shadow:inset 0 -3px 0 #1d5fae}
+body.amb-acesso #nav a.ativo{border-color:#1d5fae}
+.sino{position:relative;border:1px solid #e2d8cd;background:#fff;border-radius:9px;width:36px;height:34px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;margin-right:10px;color:#5b5049}
+.sino .ico{width:18px;height:18px}
+.sino .cont{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;border-radius:9px;font-size:11px;font-weight:700;line-height:18px;text-align:center;color:#fff;background:#d9a21b;padding:0 4px}
+.sino.laranja .cont{background:#e8741c}.sino.vermelho .cont{background:#c0392b}
+.sino.vermelho{border-color:#c0392b;color:#c0392b}.sino.laranja{border-color:#e8741c;color:#b85a10}
+.aviso-h{margin:14px 0 4px;font-size:13.5px}.aviso-h.vermelho{color:#c0392b}.aviso-h.laranja{color:#b85a10}.aviso-h.amarelo{color:#8a6a10}
+.venc-item.aviso-vermelho{border-left:4px solid #c0392b;background:#fdf1ef}.venc-item.aviso-laranja{border-left:4px solid #e8741c;background:#fdf4ea}.venc-item.aviso-amarelo{border-left:4px solid #e0b400;background:#fdfaea}
+.sel-mes{font:inherit;font-size:13.5px;padding:7px 10px;border:1px solid #d9d0c6;border-radius:8px;background:#fff;min-width:170px}
+.aviso-inativar .lin{margin-top:6px}
+.ref-mes{display:inline-block;font-size:11.5px;font-weight:700;color:#1d5fae;background:#eef4fc;border-radius:6px;padding:1px 6px;margin-right:4px}
+.dia-fat{display:flex;align-items:baseline;gap:8px;margin:18px 0 8px;scroll-margin-top:70px}
+.dia-fat small{font-size:13px;color:var(--muted,#6b625a)}.dia-fat .tot{margin-left:auto;font-weight:700}
+.dia-fat.passou b{color:#8a7f77}.dia-fat.hoje b{color:#c0392b}
+.campo.obrig input{border-color:#c0392b}
+.filtros{align-items:center}
+.filtros .nav-mes,.filtros-venc .nav-mes{display:inline-flex;align-items:center;gap:6px}
 </style>
 </head>
 <body>
@@ -1011,6 +1035,7 @@ const ICONES = {
   voltar:'<path d="M19 12H5M11 6l-6 6 6 6"/>',
   esq:'<path d="M15 6l-6 6 6 6"/>', dir:'<path d="M9 6l6 6-6 6"/>',
   mais:'<path d="M12 5v14M5 12h14"/>',
+  sino:'<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   calendario:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M8 14h2M14 14h2M8 17.5h2"/>',
   baixar:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   energia:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>', olho:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', codigo:'<path d="M4 5v14M7 5v14M10 5v14M14 5v14M16 5v14M20 5v14"/>',
@@ -1177,13 +1202,15 @@ async function arquivarNoDrive(f){
 
 /* ===== Navegação ===== */
 const ROTAS = [['painel','Painel','painel'],['previsao','Vencimentos','calendario'],['nova','Nova fatura','nova'],['faturas','Faturas','faturas'],['permutas','Permutas','permutas'],['clientes','Clientes','clientes'],['energia','Energia','energia'],['reembolsos','Reembolso','reembolso'],['config','Ajustes','ajustes']];
-const rota = () => { const h = location.hash.slice(1); return ROTAS.some(r=>r[0]===h) ? h : 'painel'; };
+const rota = () => { const h = location.hash.slice(1); return (S.amb === 'acesso' ? ROTAS.filter(r => !['permutas','energia','reembolsos'].includes(r[0])) : ROTAS).some(r=>r[0]===h) ? h : 'painel'; };
 function desenharTopo(){
   const r = rota();
-  $('#nav').innerHTML = ROTAS.map(([id,nome,ic]) => `<a href="#${id}" class="${id===r?'ativo':''}"><span class="ic">${ICONES[ic]?`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONES[ic]}</svg>`:''}</span><span>${nome}</span></a>`).join('');
-  if (S.usuario){ $('#status').innerHTML = `<span class="pt ok"></span><span class="usr">${esc(S.usuario)}</span><button class="btn sec mini" id="btnSair">Sair</button>`; $('#btnSair').onclick = () => sairSupabase(); return; }
-  $('#status').innerHTML = S.modo==='online' ? '<span class="pt ok"></span>Salvo na nuvem' :
-    S.modo==='local' ? (S.snapshot ? `<span class="pt aviso"></span>Cópia offline de ${new Date(S.snapshot).toLocaleDateString('pt-BR')}` : '<span class="pt aviso"></span>Modo teste (só neste aparelho)') : '<span class="pt"></span>Carregando…';
+  document.body.classList.toggle('amb-acesso', S.amb === 'acesso');
+  $('#nav').innerHTML = ROTAS_DO_AMBIENTE().map(([id,nome,ic]) => `<a href="#${id}" class="${id===r?'ativo':''}"><span class="ic">${ICONES[ic]?`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONES[ic]}</svg>`:''}</span><span>${nome}</span></a>`).join('');
+  if (S.usuario){ $('#status').innerHTML = htmlTopoExtras() + `<span class="pt ok"></span><span class="usr">${esc(S.usuario)}</span><button class="btn sec mini" id="btnSair">Sair</button>`; $('#btnSair').onclick = () => sairSupabase(); ligarTopoExtras(); return; }
+  $('#status').innerHTML = htmlTopoExtras() + (S.modo==='online' ? '<span class="pt ok"></span>Salvo na nuvem' :
+    S.modo==='local' ? (S.snapshot ? `<span class="pt aviso"></span>Cópia offline de ${new Date(S.snapshot).toLocaleDateString('pt-BR')}` : '<span class="pt aviso"></span>Modo teste (só neste aparelho)') : '<span class="pt"></span>Carregando…');
+  ligarTopoExtras();
 }
 function render(){
   desenharTopo();
@@ -1194,11 +1221,16 @@ function render(){
 }
 
 /* ===== Helpers de dados ===== */
-const listaClientes = () => Object.values(S.clientes).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
-const listaFaturas = () => Object.values(S.faturas).sort((a,b)=> (b.competencia||'').localeCompare(a.competencia||'') || (S.clientes[a.clienteId]?.nome||'').localeCompare(S.clientes[b.clienteId]?.nome||''));
-const competencias = () => [...new Set(Object.values(S.faturas).map(f=>f.competencia))].sort().reverse();
+if (S.amb == null){ try { S.amb = localStorage.getItem('seltec_ambiente') === 'acesso' ? 'acesso' : 'seltec'; } catch(e){ S.amb = 'seltec'; } }
+// Dois ambientes: Seltec (nossos clientes) e Acesso Cliente (clientes cadastrados pelo Remarcos)
+const ehAcesso = c => !!c && c.tipo === 'venda' && !!c.controleClientes;
+const noAmbiente = c => !c ? S.amb !== 'acesso' : (S.amb === 'acesso' ? ehAcesso(c) : !ehAcesso(c));
+const fatNoAmbiente = f => noAmbiente(S.clientes[f.clienteId]);
+const listaClientes = (incluirInativos) => Object.values(S.clientes).filter(c => noAmbiente(c) && (incluirInativos || !c.inativo)).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
+const listaFaturas = () => Object.values(S.faturas).filter(fatNoAmbiente).sort((a,b)=> (b.competencia||'').localeCompare(a.competencia||'') || (S.clientes[a.clienteId]?.nome||'').localeCompare(S.clientes[b.clienteId]?.nome||''));
+const competencias = () => [...new Set(Object.values(S.faturas).filter(fatNoAmbiente).map(f=>f.competencia))].sort().reverse();
 const faturasDoCliente = id => Object.values(S.faturas).filter(f=>f.clienteId===id && f.status!=='cancelada').sort((a,b)=>b.competencia.localeCompare(a.competencia));
-const acharClientePorUC = uc => { const d = soDigitos(uc); return listaClientes().find(c => d && (soDigitos(c.uc)===d || soDigitos(c.instalacao)===d)); };
+const acharClientePorUC = uc => { const d = soDigitos(uc); return Object.values(S.clientes).find(c => d && (soDigitos(c.uc)===d || soDigitos(c.instalacao)===d)); };
 const STATUS = {gerada:['Gerada','azul'], enviada:['Enviada','amarelo'], paga:['Paga','verde'], cancelada:['Cancelada','cinza'], sem_cobranca:['Só conta Cemig','cinza'], vencida:['Vencida','vermelho']};
 const chip = s => `<span class="chip ${STATUS[s]?.[1]||''}">${STATUS[s]?.[0]||esc(s)}</span>`;
 const TIPOS = {venda:'Desconto (%)', permuta:'Permuta', sem_fatura:'Não gera fatura'};
@@ -1230,7 +1262,7 @@ function contasComoFaturas(){
       calc:{tipo:'so_cemig', valorAPagar:0, total:0, kwh:0, economia:0}, cemig:{total:c.valor, vencimento:c.vencimento},
       cemigPagaEm: c.situacao==='paga' ? (c.pagaEm||'sim') : null, situacaoCemig:c.situacao, pagadorPlanilha:c.pagador, pdfLink:c.pdf, origem:'planilha' }));
 }
-const todasContas = () => [...Object.values(S.faturas), ...contasComoFaturas()];
+const todasContas = () => [...Object.values(S.faturas), ...contasComoFaturas()].filter(f => fatNoAmbiente(f) && !S.clientes[f.clienteId]?.inativo);
 function intervaloPeriodo(){
   const P = S.dash || (S.dash = {periodo:'3', de:'', ate:'', busca:'', mesVenc: hojeISO().slice(0,7)});
   const ref = mesAtual();
@@ -1493,7 +1525,7 @@ function telaPainel(v){
     <div class="periodo"><span class="rot">Período (mês de referência das contas)</span>
       <div class="seg" role="group" aria-label="Período">${PERIODOS.map(([k,n])=>`<button class="${k===P.periodo?'on':''}" data-per="${k}">${n}</button>`).join('')}</div>
       <div class="intervalo"><button class="btn sec mini" id="dVolta" aria-label="Período anterior" ${P.periodo==='tudo'?'disabled':''}>${ic('esq')}</button>
-        <label>de <input type="month" id="dDe" value="${P.periodo==='tudo'?'':de}"></label><label>até <input type="month" id="dAte" value="${P.periodo==='tudo'?'':ate}"></label>
+        <label>de ${selMes('dDe', P.periodo==='tudo'?'':de, {vazio: P.periodo==='tudo'?'início':null, rotulo:'De'})}</label><label>até ${selMes('dAte', P.periodo==='tudo'?'':ate, {vazio: P.periodo==='tudo'?'hoje':null, rotulo:'Até'})}</label>
         <button class="btn sec mini" id="dAvanca" aria-label="Próximo período" ${P.periodo==='tudo'?'disabled':''}>${ic('dir')}</button></div></div>
     <input id="dBusca" class="busca" placeholder="Buscar cliente, instalação, UC ou quem paga (ex.: Jomar)" value="${esc(P.busca||'')}">
   </div>
@@ -1514,7 +1546,7 @@ function telaPainel(v){
     <div class="lin venc-topo"><h2 style="margin:0">Vencimentos de ${compLabel(mv)}</h2>
       <div class="acoes nav-mes" style="margin:0"><button class="btn sec mini" id="vAnt" aria-label="Mês anterior">${ic('esq')}</button><button class="btn sec mini" id="vHoje">Hoje</button><button class="btn sec mini" id="vProx" aria-label="Próximo mês">${ic('dir')}</button></div></div>
     <div class="filtros-venc">
-      <label class="sel">Mês do vencimento <input type="month" id="vMes" value="${mv}"></label>
+      <label class="sel">Mês do vencimento ${selMes('vMes', mv, {rotulo:'Mês do vencimento'})}</label>
       <label class="sel">Tipo <select id="vTipo"><option value="tudo">Tudo</option><option value="rec" ${vTipo==='rec'?'selected':''}>Receber (faturas Seltec)</option><option value="cem" ${vTipo==='cem'?'selected':''}>Pagar (contas Cemig)</option></select></label>
       <label class="sel">Situação <select id="vSit"><option value="todas">Todas</option><option value="abertas" ${vSit==='abertas'?'selected':''}>Em aberto</option><option value="atrasadas" ${vSit==='atrasadas'?'selected':''}>Atrasadas</option><option value="pagas" ${vSit==='pagas'?'selected':''}>Pagas</option></select></label>
       ${pagadoresVenc.length?`<label class="sel">Quem paga a Cemig <select id="vPag"><option value="">Todos</option>${pagadoresVenc.map(p=>`<option ${p===vPag?'selected':''}>${esc(p)}</option>`).join('')}</select></label>`:''}
@@ -1525,14 +1557,14 @@ function telaPainel(v){
       return `<div class="venc-dia ${d<hoje?'passou':d===hoje?'hoje':''}" id="dia-${d}"><div class="venc-cab"><b>Dia ${d.slice(8)}</b><span>${new Date(d+'T12:00').toLocaleDateString('pt-BR',{weekday:'long'})}${d===hoje?' · hoje':''}</span><span class="tot">${brl(tot)}</span></div>
         ${its.map(i => { const c = S.clientes[i.f.clienteId]||{}; const ok = i.tipo==='rec' ? i.f.status==='paga' : cemigPaga(i.f);
           return `<div class="venc-item ${ok?'ok':(d<hoje?'atrasado':'')}"><span class="tag ${i.tipo}">${i.tipo==='rec'?'Receber':'Pagar Cemig'}</span>
-            <span class="quem"><b>${esc(c.nome||'?')}</b>${instLinha(i.f.clienteId)}<small>${i.tipo==='rec'?`fatura Seltec ${compCurta(i.f.competencia)}`:`paga: ${esc(quemPagaCemig(i.f))}`}</small></span>
+            <span class="quem"><b>${esc(c.nome||'?')}</b>${instLinha(i.f.clienteId)}<small><span class="ref-mes">ref. ${compCurta(i.f.competencia)}</span>${i.tipo==='rec'?`fatura Seltec`:`conta Cemig · paga: ${esc(quemPagaCemig(i.f))}`}</small></span>
             <span class="v">${brl(i.valor)}</span>${i.tipo==='rec'?botaoRec(i.f):botaoCem(i.f)+botaoContaCemig(i.f)}</div>`; }).join('')}</div>`; }).join('')}</div>`
     : `<p class="muted">${itensVenc.length?'Nenhum vencimento com esses filtros.':'Nenhum vencimento registrado neste mês.'}</p>`}
   </section>
   <section class="card"><h2>Contas Cemig atrasadas <span class="n">${cemAtras.length}</span></h2>
     ${cemAtras.length ? `<p class="small">Total em atraso: <b class="neg">${brl(r2(cemAtras.reduce((s,f)=>s+f.cemig.total,0)))}</b>. Agrupado por quem paga a conta.</p>
       ${Object.entries(atrasPorPag).sort((a,b)=>b[1].length-a[1].length).map(([pg, arr]) => `<details ${Object.keys(atrasPorPag).length<=3?'open':''}><summary><b>${esc(pg)}</b> · ${arr.length} conta${arr.length>1?'s':''} · ${brl(r2(arr.reduce((s,f)=>s+f.cemig.total,0)))}</summary>
-        ${arr.map(f => { const c = S.clientes[f.clienteId]||{}; return `<div class="venc-item atrasado"><span class="quem"><b>${esc(c.nome||'?')}</b>${instLinha(f.clienteId)}<small>${compLabel(f.competencia)} · venceu ${isoParaBR(f.cemig.vencimento)} (há ${dias(f.cemig.vencimento)} dias)${f.ccId && S.contasCemig[f.ccId]?.consultaEm ? ` · última conferência no portal ${esc(S.contasCemig[f.ccId].consultaEm.slice(0,5))}` : ''}</small></span><span class="v">${brl(f.cemig.total)}</span>${botaoCem(f)}${botaoContaCemig(f)}</div>`; }).join('')}</details>`).join('')}`
+        ${arr.map(f => { const c = S.clientes[f.clienteId]||{}; return `<div class="venc-item atrasado"><span class="quem"><b>${esc(c.nome||'?')}</b>${instLinha(f.clienteId)}<small><span class="ref-mes">ref. ${compCurta(f.competencia)}</span>venceu ${isoParaBR(f.cemig.vencimento)} (há ${dias(f.cemig.vencimento)} dias)${f.ccId && S.contasCemig[f.ccId]?.consultaEm ? ` · última conferência no portal ${esc(S.contasCemig[f.ccId].consultaEm.slice(0,5))}` : ''}</small></span><span class="v">${brl(f.cemig.total)}</span>${botaoCem(f)}${botaoContaCemig(f)}</div>`; }).join('')}</details>`).join('')}`
       : `<p class="ok">${ic('checkc')} Nenhuma conta Cemig atrasada.</p>`}
     ${(()=>{ const ret = todas.filter(f => !cemigPaga(f) && sitCemig(f)==='retida'); return ret.length ? `<p class="muted small">${ret.length} conta${ret.length>1?'s':''} retida${ret.length>1?'s':''} na Cemig (${brl(r2(ret.reduce((s,f)=>s+(f.cemig.total||0),0)))}), sem código de barras: a Cemig soma o valor na próxima conta.</p>` : ''; })()}
   </section>
@@ -1665,7 +1697,7 @@ function linhaPrevisao(r, extra=''){
   const quando = r.previsto ? (r.conta ? `vence ${isoParaBR(r.previsto)}` : `previsto ${isoParaBR(r.previsto)}`) + (dias===0?' · hoje':dias>0?` · em ${dias} dia${dias>1?'s':''}`:dias<0?` · há ${-dias} dia${dias<-1?'s':''}`:'') : 'sem histórico de vencimento';
   const hist = r.ultimas.length ? `últimos: ${r.ultimas.map(f => isoParaBR(f.cemig.vencimento).slice(0,5)).join(', ')}` : '';
   return `<div class="venc-item prev prev-${r.st}${r.st==='falta' && dias!==null && dias<=7 ? ' urgente':''}">
-    <span class="quem"><b>${esc(c.nome)}</b>${instLinha(c.id)}<small>${quando}${r.base && !r.conta ? ` (pelas ${r.base})` : ''}${hist?` · ${hist}`:''} · paga: ${esc(limpaPagador(c.pagadorCemig)||'não informado')}</small>
+    <span class="quem"><b>${esc(c.nome)}</b>${instLinha(c.id)}<small>${r.conta?`<span class="ref-mes">ref. ${compCurta(r.conta.competencia)}</span>`:''}${quando}${r.base && !r.conta ? ` (pelas ${r.base})` : ''}${hist?` · ${hist}`:''} · paga: ${esc(limpaPagador(c.pagadorCemig)||'não informado')}</small>
       ${r.arq ? `<small>Arquivo no Drive: ${esc(r.arq.title)}</small>` : ''}</span>
     <span class="v">${r.conta ? brl(r.conta.cemig.total) : '—'}</span>
     <span class="col-bot">${chipPrev(r.st)}${r.conta ? botaoCem(r.conta) + botaoContaCemig(r.conta) : ''}${extra}</span></div>`;
@@ -1686,7 +1718,7 @@ function telaPrevisao(v){
   v.innerHTML += `<div class="cab"><h1>Vencimentos</h1></div>
   <p class="muted small">Previsão do vencimento das contas Cemig de cada instalação, pelo dia em que as últimas contas venceram. Mostra também quais contas já foram puxadas (estão na plataforma) e quais ainda faltam.</p>
   <div class="filtros-venc">
-    <span class="nav-mes"><button class="btn sec mini" id="prAnt" aria-label="Mês anterior">${ic('esq')}</button><label class="sel">Mês do vencimento <input type="month" id="prMes" value="${P.mes}"></label><button class="btn sec mini" id="prProx" aria-label="Próximo mês">${ic('dir')}</button></span>
+    <span class="nav-mes"><button class="btn sec mini" id="prAnt" aria-label="Mês anterior">${ic('esq')}</button><label class="sel">Mês do vencimento ${selMes('prMes', P.mes, {rotulo:'Mês do vencimento'})}</label><button class="btn sec mini" id="prProx" aria-label="Próximo mês">${ic('dir')}</button></span>
     <label class="sel">Situação <select id="prSt"><option value="">Todas</option><option value="nao" ${P.st==='nao'?'selected':''}>Não puxadas</option><option value="falta" ${P.st==='falta'?'selected':''}>Não chegou em lugar nenhum</option><option value="drive" ${P.st==='drive'?'selected':''}>No Drive, falta ler</option><option value="puxada" ${P.st==='puxada'?'selected':''}>Puxadas</option></select></label>
     <label class="sel">Faixa <select id="prFx"><option value="">Todas</option>${FAIXAS.map(([k,t])=>`<option value="${k}" ${P.faixa===k?'selected':''}>${t}</option>`).join('')}</select></label>
     <label class="sel">Quem paga a Cemig <select id="prPag"><option value="">Todos</option><option value="seltec" ${P.pag==='seltec'?'selected':''}>Seltec (Jomar paga, reembolsa)</option><option value="jomar" ${P.pag==='jomar'?'selected':''}>Só Jomar</option><option value="outros" ${P.pag==='outros'?'selected':''}>Cliente / outros</option></select></label>
@@ -1770,7 +1802,7 @@ function telaReembolsos(v){
   </div>
   <section class="card">
     <div class="lin venc-topo"><h2 style="margin:0">Instalações que o Jomar paga · vencimento em ${compLabel(R.mes)}</h2>
-      <div class="acoes nav-mes" style="margin:0"><button class="btn sec mini" id="rmAnt" aria-label="Mês anterior">${ic('esq')}</button><input type="month" id="rmMes" value="${R.mes}"><button class="btn sec mini" id="rmProx" aria-label="Próximo mês">${ic('dir')}</button></div></div>
+      <div class="acoes nav-mes" style="margin:0"><button class="btn sec mini" id="rmAnt" aria-label="Mês anterior">${ic('esq')}</button>${selMes('rmMes', R.mes, {rotulo:'Mês do vencimento'})}<button class="btn sec mini" id="rmProx" aria-label="Próximo mês">${ic('dir')}</button></div></div>
     <details open><summary><b>Seltec paga: reembolsar o Jomar</b> · ${rS.length} instalaç${rS.length===1?'ão':'ões'}</summary>
       ${rS.map(r => linhaPrevisao(r, tagReembolso(r))).join('') || '<p class="muted small">Nenhuma.</p>'}</details>
     <details><summary><b>Só Jomar: é dele, não reembolsa</b> · ${rJ.length} instalaç${rJ.length===1?'ão':'ões'}</summary>
@@ -1830,7 +1862,7 @@ function telaReembolsos(v){
 function cartaoCliente(c){
   const ult = faturasDoCliente(c.id)[0];
   return `<button class="card cli" data-ed="${c.id}">
-      <div class="lin"><b>${esc(c.nome)}</b><span class="chip ${c.encerradaEm?'cinza':c.tipo==='permuta'?'roxo':faixaDe(c)==='controle'?'azul':c.tipo==='venda'?'verde':'cinza'}">${c.encerradaEm?'Encerrado':c.usina?'Usina':faixaDe(c)==='controle'?'Acesso Cliente':TIPOS[c.tipo]||c.tipo}</span></div>
+      <div class="lin"><b>${esc(c.nome)}</b><span class="chip ${c.inativo?'cinza':c.encerradaEm?'cinza':c.tipo==='permuta'?'roxo':faixaDe(c)==='controle'?'azul':c.tipo==='venda'?'verde':'cinza'}">${c.inativo?'Inativo':c.encerradaEm?'Encerrado':c.usina?'Usina':faixaDe(c)==='controle'?'Acesso Cliente':TIPOS[c.tipo]||c.tipo}</span></div>
       ${entraNoReembolso(c)?'<small class="reemb-tag">Reembolso ao Jomar</small>':''}
       <small>inst. ${esc(c.instalacao||'—')}${c.uc?` · UC ${esc(c.uc)}`:''}</small>
       <small>${c.tipo==='venda'?`desconto ${c.desconto??30}% · `:c.tipo==='permuta'?`${c.permuta?.apuracao==='banco'?'banco de kWh':'limite'} ${c.permuta?.base==='kwh'?fmtN(c.permuta?.limite)+' kWh':brl(c.permuta?.limite)}${c.permuta?.semCobranca?' · sem cobrança':''} · `:''}paga a Cemig: ${esc(limpaPagador(c.pagadorCemig)||'não informado')}</small>
@@ -1841,49 +1873,64 @@ function cartaoCliente(c){
 function telaClientes(v){
   const q = (S.busca||'').toLowerCase();
   const fx = S.faixaCli || '';
-  const todos = listaClientes();
+  const todosMais = listaClientes(true), todos = todosMais.filter(c => !c.inativo);
+  const inativos = todosMais.filter(c => c.inativo).filter(c => !q || [c.nome,c.uc,c.instalacao].join(' ').toLowerCase().includes(q));
   const cs = todos.filter(c => !q || [c.nome,c.uc,c.instalacao,c.titularCemig,c.pagadorCemig].join(' ').toLowerCase().includes(q));
   const ativos = cs.filter(clienteAtivo), enc = cs.filter(c => !clienteAtivo(c));
   const cont = k => todos.filter(c => clienteAtivo(c) && faixaDe(c) === k).length;
-  const abas = [['','Todos', todos.filter(clienteAtivo).length], ...FAIXAS.map(([k,t]) => [k, t, cont(k)]), ['enc','Encerrados', todos.filter(c=>!clienteAtivo(c)).length]];
-  const secoes = FAIXAS.filter(([k]) => !fx || fx === k).map(([k, t, d]) => { const arr = ativos.filter(c => faixaDe(c) === k);
+  const abas = [['','Todos', todos.filter(clienteAtivo).length], ...FAIXAS.map(([k,t]) => [k, t, cont(k)]), ['enc','Encerrados', todos.filter(c=>!clienteAtivo(c)).length], ['inat','Inativos', todosMais.filter(c=>c.inativo).length]];
+  const secoes = FAIXAS.filter(([k]) => (!fx || fx === k) && fx !== 'inat').map(([k, t, d]) => { const arr = ativos.filter(c => faixaDe(c) === k);
     return `<section class="faixa-cli"><h2>${t} <span class="n">${arr.length}</span></h2><p class="muted small">${d}</p>
       <div class="grade-cli">${arr.map(cartaoCliente).join('') || '<div class="vazio">Nenhum cliente nesta faixa.</div>'}</div></section>`; }).join('');
   v.innerHTML += `<div class="cab"><h1>Clientes <span class="n">${todos.length}</span></h1>
     <div class="acoes" style="margin:0"><button class="btn sec" id="novoCli">${ic('mais')} Cliente normal</button><button class="btn" id="novoIA">${ic('ia')} Permuta com IA</button></div></div>
   <div class="seg abas-cli">${abas.map(([k,t,n]) => `<button class="${fx===k?'on':''}" data-fx="${k}">${t} <span>${n}</span></button>`).join('')}</div>
   <input class="busca" id="busca" placeholder="Buscar por nome, UC, instalação ou quem paga" value="${esc(S.busca||'')}">
+  ${avisoInativar()}
   <p class="muted small">Para mudar a faixa de um cliente, abra o cliente e escolha a faixa no topo do cadastro.</p>
   ${fx === 'enc' ? '' : secoes}
+  ${fx === 'inat' ? `<section class="faixa-cli"><h2>Inativos <span class="n">${inativos.length}</span></h2><p class="muted small">Clientes que não aparecem nas listas. Para reativar, abra o cliente e desmarque "Cliente inativo".</p><div class="grade-cli">${inativos.map(cartaoCliente).join('') || '<div class="vazio">Nenhum.</div>'}</div></section>` : ''}
   ${(fx === 'enc' || (!fx && enc.length)) ? `<section class="faixa-cli"><h2>Encerrados <span class="n">${enc.length}</span></h2><div class="grade-cli">${enc.map(cartaoCliente).join('') || '<div class="vazio">Nenhum.</div>'}</div></section>` : ''}`;
   $('#novoCli').onclick = () => editarCliente(null);
   $('#novoIA').onclick = () => cadastroIA();
   $$('[data-fx]', v).forEach(b => b.onclick = () => { S.faixaCli = b.dataset.fx; render(); });
+  ligarInativar(v);
   const b = $('#busca'); b.oninput = () => { S.busca = b.value; const pos = b.selectionStart; render(); const nb = $('#busca'); nb.focus(); nb.setSelectionRange(pos,pos); };
   $$('[data-ed]', v).forEach(x => x.onclick = () => editarCliente(S.clientes[x.dataset.ed]));
 }
 
 /* ===== Faturas: busca e agrupado por mês ===== */
 function telaFaturas(v){
-  const comps = competencias();
   const q = (S.buscaF||'').trim().toLowerCase();
+  if (S.fMesV === undefined) S.fMesV = hojeISO().slice(0,7);
+  const hoje = hojeISO();
   // Aqui ficam só as faturas Seltec (desconto e permutas que podem cobrar). As contas que são só Cemig ficam no Painel.
   let fs = listaFaturas().filter(geraFaturaSeltec);
-  if (S.compF) fs = fs.filter(f=>f.competencia===S.compF);
   if (S.filtroStatus) fs = fs.filter(f => S.filtroStatus==='vencida' ? estaVencida(f) : f.status===S.filtroStatus);
   if (q) fs = fs.filter(f => { const c = S.clientes[f.clienteId] || {}; return [c.nome, c.uc, c.instalacao, c.titularCemig].join(' ').toLowerCase().includes(q); });
+  const mesV = S.fMesV;
+  if (mesV) fs = fs.filter(f => (f.vencimento||'').startsWith(mesV));
+  const porDia = {}; for (const f of fs){ const d = f.vencimento || 'sem'; (porDia[d] = porDia[d] || []).push(f); }
+  const dias = Object.keys(porDia).sort();
   const meses = [...new Set(fs.map(f => f.competencia))].sort().reverse();
+  const totDe = arr => r2(arr.filter(f=>!f.calc?.faltaCompras).reduce((s,f)=>s+(f.calc?.valorAPagar||0),0));
   v.innerHTML += `<div class="cab"><h1>Faturas</h1>
-    <div class="filtros"><select id="fComp"><option value="">Todos os meses</option>${comps.map(c=>`<option value="${c}" ${c===S.compF?'selected':''}>${compLabel(c)}</option>`).join('')}</select>
+    <div class="filtros"><span class="nav-mes"><button class="btn sec mini" id="fAnt" aria-label="Mês anterior" ${mesV?'':'disabled'}>${ic('esq')}</button>${selMes('fMesV', mesV, {vazio:'Todos os meses', rotulo:'Mês do vencimento'})}<button class="btn sec mini" id="fProx" aria-label="Próximo mês" ${mesV?'':'disabled'}>${ic('dir')}</button></span>
     <select id="fSt"><option value="">Todos os status</option>${['gerada','enviada','paga','vencida','sem_cobranca','cancelada'].map(k=>`<option value="${k}" ${k===S.filtroStatus?'selected':''}>${STATUS[k][0]}</option>`).join('')}</select></div></div>
   <input id="fBusca" class="busca" placeholder="Buscar cliente, UC ou instalação" value="${esc(S.buscaF||'')}">
   ${blocoValoresAbertos()}
   <div class="dica">Para enviar: toque em <b>Baixar PDF</b> e depois em <b>WhatsApp</b>. A mensagem já vai pronta com valor, vencimento e Pix; no WhatsApp, anexe o PDF baixado.</div>
-  ${meses.length ? `<div class="dias-chips meses-chips">${meses.map(m => `<a href="#faturas" data-mesf="${m}" class="dia-chip"><b>${compCurta(m)}</b><span>${fs.filter(f=>f.competencia===m).length}</span></a>`).join('')}</div>` : ''}
-  ${fs.length ? meses.map(m => { const doMes = fs.filter(f => f.competencia === m); const tot = r2(doMes.filter(f=>!f.calc?.faltaCompras).reduce((s,f)=>s+(f.calc?.valorAPagar||0),0));
-    return `<h2 class="mes-fat" id="mesf-${m}">${compLabel(m)} <span class="n">${doMes.length}</span><small>${doMes.length} fatura${doMes.length!==1?'s':''} · ${brl(tot)}</small></h2>${doMes.map(cartaoFatura).join('')}`; }).join('')
-    : `<div class="vazio">${q||S.compF||S.filtroStatus?'Nenhuma fatura com esses filtros.':'Nenhuma fatura ainda. Gere a primeira em <a href="#nova">Nova fatura</a>.'}</div>`}`;
-  $('#fComp').onchange = e => { S.compF = e.target.value; render(); };
+  <p class="muted small">${mesV ? `Faturas que vencem em <b>${mesNome(mesV)}</b>, separadas pelo dia do vencimento: ${fs.length} fatura${fs.length!==1?'s':''} · ${brl(totDe(fs))}.` : 'Todas as faturas, separadas pelo mês de referência.'}</p>
+  ${mesV && dias.length ? `<div class="dias-chips">${dias.map(d=>`<a href="#faturas" data-diaf="${d}" class="dia-chip ${d<hoje?'passou':d===hoje?'hoje':''}"><b>${d==='sem'?'?':d.slice(8)}</b><span>${porDia[d].length}</span></a>`).join('')}</div>` : ''}
+  ${!mesV && meses.length ? `<div class="dias-chips meses-chips">${meses.map(m => `<a href="#faturas" data-mesf="${m}" class="dia-chip"><b>${compCurta(m)}</b><span>${fs.filter(f=>f.competencia===m).length}</span></a>`).join('')}</div>` : ''}
+  ${!fs.length ? `<div class="vazio">${q||S.filtroStatus||mesV?'Nenhuma fatura com esses filtros.':'Nenhuma fatura ainda. Gere a primeira em <a href="#nova">Nova fatura</a>.'}</div>`
+    : mesV ? dias.map(d => `<h2 class="dia-fat ${d<hoje?'passou':d===hoje?'hoje':''}" id="diaf-${d}"><b>${d==='sem'?'Sem vencimento':'Dia '+d.slice(8)}</b><small>${d==='sem'?'':new Date(d+'T12:00').toLocaleDateString('pt-BR',{weekday:'long'})+(d===hoje?' · hoje':'')} · ${porDia[d].length} fatura${porDia[d].length!==1?'s':''}</small><span class="tot">${brl(totDe(porDia[d]))}</span></h2>${porDia[d].map(cartaoFatura).join('')}`).join('')
+    : meses.map(m => { const doMes = fs.filter(f => f.competencia === m);
+      return `<h2 class="mes-fat" id="mesf-${m}">${compLabel(m)} <span class="n">${doMes.length}</span><small>${doMes.length} fatura${doMes.length!==1?'s':''} · ${brl(totDe(doMes))}</small></h2>${doMes.map(cartaoFatura).join('')}`; }).join('')}`;
+  $('#fMesV').onchange = e => { S.fMesV = e.target.value; render(); };
+  $('#fAnt').onclick = () => { if (S.fMesV){ S.fMesV = somaMes(S.fMesV, -1); render(); } };
+  $('#fProx').onclick = () => { if (S.fMesV){ S.fMesV = somaMes(S.fMesV, 1); render(); } };
+  $$('[data-diaf]', v).forEach(a => a.onclick = e => { e.preventDefault(); $('#diaf-'+a.dataset.diaf)?.scrollIntoView({behavior:'smooth', block:'start'}); });
   $('#fSt').onchange = e => { S.filtroStatus = e.target.value; render(); };
   const b = $('#fBusca'); let tm; b.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { S.buscaF = b.value; const pos = b.selectionStart; render(); const nb = $('#fBusca'); nb.focus(); nb.setSelectionRange(pos,pos); }, 300); };
   $$('[data-mesf]', v).forEach(a => a.onclick = e => { e.preventDefault(); $('#mesf-'+a.dataset.mesf)?.scrollIntoView({behavior:'smooth', block:'start'}); });
@@ -1938,6 +1985,7 @@ function faltasManual(it){
   if (!m.vencimento) f.push('vencimento');
   if (num(String(m.total||'')) == null) f.push('valor da conta Cemig');
   if (S.clientes[it.clienteId]?.tipo !== 'sem_fatura'){ if (num(String(m.kwhCompensado||'')) == null) f.push('kWh compensado'); if (num(String(m.tarifa||'')) == null) f.push('tarifa'); }
+  if (exigeCompras(S.clientes[it.clienteId]) && !(Number(it.ajuste?.compras) > 0)) f.push('valor usado na padaria');
   return f;
 }
 function cartaoManual(it, opts){
@@ -1962,6 +2010,7 @@ function cartaoManual(it, opts){
       ${campo('codigoBarras','Código de barras (linha digitável)','text','inputmode="numeric" placeholder="83680000001-7 48590138001-7 …"')}
       ${campo('titular','Titular na conta')}
       ${campo('obs','Observação')}
+      ${exigeCompras(cli) ? `<label class="campo"><b>Valor usado na padaria no mês (R$) *</b><input data-mcompras="1" inputmode="decimal" value="${it.ajuste.compras!=null?fmtN(it.ajuste.compras,2):''}"></label>` : ''}
     </div>
     <label class="check"><input type="checkbox" data-m="retida" name="retida" ${m.retida?'checked':''}> Conta sem código de barras (retida, vai somada na próxima conta)</label>
     <label class="campo larg">Foto ou PDF da conta (opcional)<input type="file" data-manarq="${it.id}" accept="application/pdf,image/*"></label>
@@ -1992,6 +2041,7 @@ function ligarManual(el){
         atualizar();
       });
     });
+    const mc = $('[data-mcompras]', card); if (mc) mc.addEventListener('input', () => { const n = num(mc.value); if (n == null) delete it.ajuste.compras; else it.ajuste.compras = n; atualizar(); });
     const arq = $('[data-manarq]', card);
     if (arq) arq.onchange = async () => { const f = arq.files[0]; if (!f) return;
       try { it.bytes = ehImagem(f) ? await imagemParaPdf(f) : new Uint8Array(await f.arrayBuffer()); it.arquivo = f.name; toast('Conta anexada'); desenharLote(); }
@@ -2047,6 +2097,179 @@ function ligarValoresAbertos(v){
   $$('[data-abed]', v).forEach(b => b.onclick = () => { const [c, xid] = ach(b.dataset.abed); editarValorAberto(c.id, xid); });
   $$('[data-abdel]', v).forEach(b => b.onclick = async () => { const [c, xid] = ach(b.dataset.abdel); if (await confirmar('Apagar este valor em aberto?', 'Apagar')) mudar(c, xid, () => null); });
 }
+
+/* ===== Seletor de mês (lista em vez do calendário do navegador) ===== */
+const MESES_NOME = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+const mesNome = m => { const [y, mm] = (m||'').split('-').map(Number); return y ? `${MESES_NOME[mm-1]} de ${y}` : ''; };
+function opcoesMes(val, {vazio=null, de='2025-01', ate=null} = {}){
+  const fim = ate || somaMes(hojeISO().slice(0,7), 12); const ms = []; for (let m = fim; m >= de; m = somaMes(m, -1)) ms.push(m);
+  if (val && !ms.includes(val)) ms.push(val);
+  return (vazio != null ? `<option value="" ${!val?'selected':''}>${vazio}</option>` : '') + ms.map(m => `<option value="${m}" ${m===val?'selected':''}>${mesNome(m)}</option>`).join('');
+}
+const selMes = (id, val, o={}) => `<select id="${id}" class="sel-mes" aria-label="${esc(o.rotulo||'Mês')}">${opcoesMes(val, o)}</select>`;
+
+/* ===== Avisos de vencimento (sino no topo) ===== */
+function avisosVencimento(){
+  const hoje = hojeISO(), lim = somaData(hoje, 7), out = [];
+  const nivel = d => d < 0 ? 'vermelho' : d <= 1 ? 'vermelho' : d <= 3 ? 'laranja' : 'amarelo';
+  const dd = iso => Math.round((new Date(iso+'T12:00') - new Date(hoje+'T12:00')) / 864e5);
+  for (const f of listaFaturas()) if (ehCobravel(f) && f.status !== 'paga' && !f.calc?.faltaCompras && f.vencimento && f.vencimento <= lim && f.vencimento >= somaData(hoje, -3))
+    out.push({tipo:'rec', f, venc: f.vencimento, valor: f.calc.valorAPagar, d: dd(f.vencimento)});
+  for (const f of todasContas()) if (cemigEmAberto(f) && f.cemig?.vencimento && f.cemig.vencimento <= lim && f.cemig.vencimento >= somaData(hoje, -3))
+    out.push({tipo:'cem', f, venc: f.cemig.vencimento, valor: f.cemig.total, d: dd(f.cemig.vencimento)});
+  out.forEach(a => a.nivel = nivel(a.d));
+  return out.sort((a,b) => a.venc.localeCompare(b.venc));
+}
+const somaData = (iso, n) => { const d = new Date(iso+'T12:00'); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); };
+function abrirAvisos(){
+  const av = avisosVencimento();
+  const quando = a => a.d < 0 ? `venceu há ${-a.d} dia${a.d<-1?'s':''}` : a.d === 0 ? 'vence hoje' : a.d === 1 ? 'vence amanhã' : `vence em ${a.d} dias`;
+  const grupos = [['vermelho','Vence hoje, amanhã ou já venceu'],['laranja','Faltam 2 ou 3 dias'],['amarelo','Vence nesta semana']];
+  abrirModal(`<h3>${ic('sino')} Avisos de vencimento</h3><p class="small">Faturas Seltec a receber e contas Cemig em aberto que vencem nos próximos 7 dias (e as que venceram nos últimos 3 dias).</p>
+    ${av.length ? grupos.map(([n, t]) => { const arr = av.filter(a => a.nivel === n); return arr.length ? `<h4 class="aviso-h ${n}">${t} · ${arr.length}</h4>
+      ${arr.map(a => { const c = S.clientes[a.f.clienteId]||{}; return `<div class="venc-item aviso-${n}"><span class="tag ${a.tipo}">${a.tipo==='rec'?'Receber':'Pagar Cemig'}</span><span class="quem"><b>${esc(c.nome||'?')}</b>${instLinha(a.f.clienteId)}<small>${quando(a)} (${isoParaBR(a.venc)}) · ref. ${compCurta(a.f.competencia)}${a.tipo==='cem'?` · paga: ${esc(quemPagaCemig(a.f))}`:''}</small></span><span class="v">${brl(a.valor)}</span></div>`; }).join('')}` : ''; }).join('')
+      : `<p class="ok">${ic('checkc')} Nada vencendo nos próximos 7 dias.</p>`}
+    <div class="acoes"><button class="btn" id="avF">Fechar</button></div>`);
+  $('#modal .card')?.classList.add('larga'); $('#avF').onclick = fecharModal;
+}
+function htmlTopoExtras(){
+  const av = (S.modo==='online' || S.modo==='local') ? avisosVencimento() : [];
+  const pior = av.some(a=>a.nivel==='vermelho') ? 'vermelho' : av.some(a=>a.nivel==='laranja') ? 'laranja' : av.length ? 'amarelo' : '';
+  return `<div class="amb-sw" role="group" aria-label="Ambiente"><button data-amb="seltec" class="${S.amb!=='acesso'?'on':''}">Seltec</button><button data-amb="acesso" class="${S.amb==='acesso'?'on':''}">Acesso Cliente</button></div>
+    <button class="sino ${pior}" id="btnAvisos" title="Avisos de vencimento" aria-label="Avisos de vencimento: ${av.length}">${ic('sino')}${av.length?`<span class="cont">${av.length}</span>`:''}</button>`;
+}
+function ligarTopoExtras(){
+  $$('[data-amb]').forEach(b => b.onclick = () => trocarAmbiente(b.dataset.amb));
+  const s = $('#btnAvisos'); if (s) s.onclick = abrirAvisos;
+}
+function trocarAmbiente(a){
+  S.amb = a === 'acesso' ? 'acesso' : 'seltec';
+  try { localStorage.setItem('seltec_ambiente', S.amb); } catch(e){}
+  document.body.classList.toggle('amb-acesso', S.amb === 'acesso');
+  S.lote = []; S.busca = ''; S.buscaF = ''; S.faixaCli = '';
+  toast(S.amb === 'acesso' ? 'Ambiente Acesso Cliente (clientes do Remarcos)' : 'Ambiente Seltec');
+  if (!ROTAS_DO_AMBIENTE().some(r => r[0] === rota())) location.hash = '#painel'; render();
+}
+const ROTAS_SO_SELTEC = ['permutas','energia','reembolsos'];
+const ROTAS_DO_AMBIENTE = () => S.amb === 'acesso' ? ROTAS.filter(r => !ROTAS_SO_SELTEC.includes(r[0])) : ROTAS;
+
+/* ===== Clientes inativos e pendências ===== */
+function pendenciasCliente(c){
+  const p = [];
+  const fs = Object.values(S.faturas).filter(f => f.clienteId === c.id);
+  const abertas = fs.filter(f => ehCobravel(f) && f.status !== 'paga');
+  if (abertas.length) p.push(`${abertas.length} fatura${abertas.length>1?'s':''} a receber (${brl(r2(abertas.reduce((s,f)=>s+f.calc.valorAPagar,0)))})`);
+  const falta = fs.filter(f => f.calc?.faltaCompras && f.status !== 'cancelada'); if (falta.length) p.push('fatura esperando o valor das compras');
+  const cem = [...fs, ...contasComoFaturas().filter(f => f.clienteId === c.id)].filter(cemigEmAberto); if (cem.length) p.push(`${cem.length} conta${cem.length>1?'s':''} Cemig em aberto`);
+  if (totalAbertoDe(c) > 0) p.push(`valor em aberto de ${brl(totalAbertoDe(c))}`);
+  const re = Object.values(S.reembolsos||{}).filter(i => i.clienteId === c.id && !i.loteId); if (re.length) p.push(`${re.length} reembolso${re.length>1?'s':''} ao Jomar em aberto`);
+  if (c.tipo === 'permuta'){
+    const k = controleKwhDe(c); if (k && Math.abs(k.saldo) > 0.5) p.push(k.saldo < 0 ? `deve ${kwhTxt(k.saldo)}` : `tem ${kwhTxt(k.saldo)} de crédito`);
+    if (c.creditoServicos){ const ks = creditoServicosDe([c], faturasDoCliente(c.id)); if (ks && Math.abs(ks.saldo) > 0.005) p.push(`saldo da permuta por serviços de ${brl(ks.saldo)}`); }
+  }
+  return p;
+}
+const podeInativar = c => !!c.encerradaEm && !c.inativo && !pendenciasCliente(c).length;
+function avisoInativar(){
+  const cs = listaClientes().filter(podeInativar); if (!cs.length) return '';
+  return `<div class="alerta aviso-inativar"><b>${ic('alerta')} Contrato encerrado e sem pendências.</b> Pode inativar? Inativo some das listas (permutas, vencimentos, painel) e dá para reativar no cadastro.
+    ${cs.map(c => `<div class="lin"><span><b>${esc(c.nome)}</b> · encerrado em ${isoParaBR(c.encerradaEm)}</span><button class="btn sec mini" data-inativar="${c.id}">Inativar</button></div>`).join('')}</div>`;
+}
+function ligarInativar(v){
+  $$('[data-inativar]', v).forEach(b => b.onclick = async () => { const c = S.clientes[b.dataset.inativar];
+    if (!await confirmar(`Inativar ${c.nome}? Ele some das listas, mas continua guardado e pode ser reativado no cadastro.`, 'Inativar')) return;
+    await gravarCliente({...c, inativo: true, inativoEm: new Date().toISOString(), atualizadoEm: new Date().toISOString()}); toast(`${c.nome}: inativo`); render(); });
+}
+
+/* ===== Padaria e outras permutas com compras: mês a mês e relatório ===== */
+function controleComprasDe(membros){
+  const c = membros[0], p = c.permuta || {}; if (!p.abatimentoCompras) return null;
+  const fs = membros.flatMap(m => faturasDoCliente(m.id)).filter(f => f.status !== 'cancelada').sort((a,b) => (a.competencia||'').localeCompare(b.competencia||''));
+  const linhas = fs.map(f => { const k = f.calc || {}; const energia = r2(k.utilizado||0), compras = Number(k.compras)||0, saldo = r2(Math.max(0, energia - compras));
+    return {f, comp: f.competencia, venc: f.vencimento, kwh: k.kwh, mesRef: k.mesRef, tarifa: k.tarifa, energia, compras, saldo, valor: k.faltaCompras ? null : r2(k.valorAPagar||0),
+      desconto: saldo > 0 && !k.faltaCompras ? Math.round((1 - (k.valorAPagar||0) / saldo) * 100) : null, falta: !!k.faltaCompras, status: f.status}; });
+  const soma = key => r2(linhas.reduce((s,l)=>s+(l[key]||0),0));
+  return {c, membros, linhas, energia: soma('energia'), compras: soma('compras'), valor: soma('valor'), saldo: soma('saldo'), recebido: r2(linhas.filter(l=>l.status==='paga').reduce((s,l)=>s+(l.valor||0),0)), faltam: linhas.filter(l=>l.falta).length};
+}
+function blocoCompras(membros){
+  const k = controleComprasDe(membros); if (!k) return '';
+  const c = k.c;
+  return `<div class="kpis totais-perm">
+      <button class="kpi kpi-btn" data-detcomp="${c.id}"><small>Energia fornecida</small><b>${brl(k.energia)}</b><span>${k.linhas.length} ${k.linhas.length===1?'mês':'meses'} · ver mês a mês</span></button>
+      <button class="kpi kpi-btn" data-detcomp="${c.id}"><small>Usado na padaria (compras)</small><b>${brl(k.compras)}</b><span>notinhas abatidas</span></button>
+      <button class="kpi kpi-btn" data-detcomp="${c.id}"><small>Cobrado nas faturas</small><b>${brl(k.valor)}</b><span>recebido ${brl(k.recebido)}</span></button>
+      <button class="kpi kpi-btn ${k.faltam?'alerta-kpi':''}" data-detcomp="${c.id}"><small>Faltando compras</small><b>${k.faltam}</b><span>${k.faltam?'fatura sem o valor da padaria':'tudo lançado'}</span></button>
+    </div>
+    <div class="acoes" style="margin:6px 0 0"><button class="btn sec" data-detcomp="${c.id}">${ic('faturas')} Ver mês a mês</button><button class="btn sec" data-relcomp="${c.id}">${ic('faturas')} Gerar relatório</button></div>`;
+}
+function detalheCompras(cid){
+  const c = S.clientes[cid]; const g = (c.permuta?.grupo||'').trim().toLowerCase();
+  const membros = g ? listaClientes().filter(x => x.tipo==='permuta' && (x.permuta?.grupo||'').trim().toLowerCase()===g) : [c];
+  const k = controleComprasDe(membros); if (!k) return;
+  abrirModal(`<h3>${esc(c.nome)}: mês a mês</h3>
+    <p class="small">Energia da Seltec (kWh × tarifa) menos o que a Seltec usou na padaria (notinhas). Sobre o que sobra entra o desconto combinado.</p>
+    <div class="tabwrap"><table class="tab detalhe-perm"><thead><tr><th>Mês</th><th>kWh</th><th>Tarifa</th><th>Energia</th><th>Usado na padaria</th><th>Saldo</th><th>Desconto</th><th>A pagar</th><th>Vencimento</th><th>Status</th></tr></thead><tbody>
+    ${k.linhas.map(l => `<tr><td>${compCurta(l.comp)}${l.mesRef?` <small class="muted">(kWh de ${compCurta(l.mesRef)})</small>`:''}</td><td>${fmtN(l.kwh)}</td><td>${fmtN(l.tarifa,8)}</td><td>${brl(l.energia)}</td>
+      <td>${l.falta?'<span class="neg">falta lançar</span>':brl(l.compras)}</td><td>${l.falta?'':brl(l.saldo)}</td><td>${l.desconto!=null?l.desconto+'%':''}</td><td><b>${l.valor==null?'—':brl(l.valor)}</b></td><td>${l.venc?isoParaBR(l.venc):''}</td><td>${chip(l.status)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td>Total</td><td></td><td></td><td>${brl(k.energia)}</td><td>${brl(k.compras)}</td><td>${brl(k.saldo)}</td><td></td><td>${brl(k.valor)}</td><td></td><td></td></tr></tfoot></table></div>
+    <div class="acoes"><button class="btn sec" id="dcR">${ic('faturas')} Gerar relatório</button><button class="btn" id="dcF">Fechar</button></div>`);
+  $('#modal .card')?.classList.add('larga'); $('#dcF').onclick = fecharModal; $('#dcR').onclick = e => emitirRelatorioCompras(cid, e.currentTarget);
+}
+async function relatorioComprasPdf(cid){
+  const c = S.clientes[cid]; const g = (c.permuta?.grupo||'').trim().toLowerCase();
+  const membros = g ? listaClientes().filter(x => x.tipo==='permuta' && (x.permuta?.grupo||'').trim().toLowerCase()===g) : [c];
+  const k = controleComprasDe(membros); if (!k) return null;
+  const {PDFDocument, StandardFonts, rgb} = PDFLib, doc = await PDFDocument.create();
+  const F = await doc.embedFont(StandardFonts.Helvetica), B = await doc.embedFont(StandardFonts.HelveticaBold);
+  const K = rgb(.11,.1,.09), G = rgb(.4,.37,.35), L = rgb(.87,.84,.8), C1 = rgb(.76,.25,.05), VM = rgb(.72,.15,.1), FUN = rgb(.98,.96,.93);
+  const limpa = t => String(t ?? '').replace(/[−–—]/g,'-').replace(/[^\x00-\xFF]/g,'');
+  const W = 841.89, H = 595.28, M = 32; let pg, y, folha = 0;
+  const T = (t, x, yy, o={}) => pg.drawText(limpa(t), {x, y: yy, size: o.size||8.5, font: o.bold?B:F, color: o.color||K});
+  const TR = (t, x, yy, o={}) => T(t, x - (o.bold?B:F).widthOfTextAtSize(limpa(t), o.size||8.5), yy, o);
+  let logo = null; try { const lb = await bytesLogo(); logo = await doc.embedPng(lb).catch(() => doc.embedJpg(lb)); } catch(e){}
+  const emitido = new Date().toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'});
+  const cols = [{w:96,t:'Mês',a:'l'},{w:52,t:'kWh'},{w:74,t:'Tarifa'},{w:86,t:'Energia'},{w:96,t:'Usado na padaria'},{w:86,t:'Saldo'},{w:58,t:'Desconto'},{w:86,t:'A pagar'},{w:70,t:'Vencimento',a:'c'},{w:74,t:'Status',a:'c'}];
+  let xx = M; cols.forEach(cl => { cl.x = xx; xx += cl.w; });
+  const cab = () => { pg = doc.addPage([W, H]); folha++; y = H - M;
+    if (logo){ const s = 34 / logo.height; pg.drawImage(logo, {x:M, y:y-34, width: logo.width*s, height:34}); }
+    T(`Relatório da permuta · ${c.nome}`, M + 120, y-14, {size:15, bold:true, color:C1});
+    T(`${S.cfg.empresa || 'Seltec'} · UC ${c.uc||'-'} · ${c.permuta?.contrapartida || 'energia x compras'}`, M + 120, y-28, {size:8.5, color:G});
+    TR(`Emitido em ${emitido}`, W-M, y-14, {size:8.5, color:G}); TR(`Folha ${folha}`, W-M, y-28, {size:8.5, color:G});
+    y -= 44; pg.drawLine({start:{x:M,y}, end:{x:W-M,y}, thickness:1.2, color:C1}); y -= 10; };
+  const cabTab = () => { pg.drawRectangle({x:M, y:y-16, width:W-2*M, height:18, color:FUN});
+    cols.forEach(cl => cl.a==='l' ? T(cl.t, cl.x+4, y-11, {size:8, bold:true, color:G}) : cl.a==='c' ? T(cl.t, cl.x+(cl.w-B.widthOfTextAtSize(cl.t,8))/2, y-11, {size:8, bold:true, color:G}) : TR(cl.t, cl.x+cl.w-4, y-11, {size:8, bold:true, color:G}));
+    y -= 20; };
+  cab();
+  const caixas = [['Energia fornecida', brl(k.energia)], ['Usado na padaria', brl(k.compras)], ['Cobrado nas faturas', brl(k.valor)], ['Recebido', brl(k.recebido)]];
+  const cw = (W - 2*M - 3*10) / 4;
+  caixas.forEach(([t, v], i) => { const x = M + i*(cw+10); pg.drawRectangle({x, y:y-46, width:cw, height:46, borderColor:L, borderWidth:1, color:rgb(1,1,1)});
+    T(t, x+10, y-15, {size:8.5, color:G}); T(v, x+10, y-35, {size:15, bold:true}); });
+  y -= 58; T('Energia = kWh x tarifa Cemig. Do valor da energia sai o que a Seltec usou na padaria (notinhas); sobre o saldo entra o desconto combinado.', M, y, {size:8, color:G}); y -= 14;
+  cabTab();
+  for (const l of k.linhas){
+    if (y < M + 40){ cab(); cabTab(); }
+    const cel = (i, t, o={}) => cols[i].a==='c' ? T(t, cols[i].x+(cols[i].w-(o.bold?B:F).widthOfTextAtSize(limpa(t),8.5))/2, y-9, o) : TR(t, cols[i].x+cols[i].w-4, y-9, o);
+    T(compLabel(l.comp), cols[0].x+4, y-9);
+    cel(1, fmtN(l.kwh)); cel(2, fmtN(l.tarifa, 8)); cel(3, brl(l.energia)); cel(4, l.falta ? 'falta lançar' : brl(l.compras), l.falta ? {color:VM} : {});
+    if (!l.falta) cel(5, brl(l.saldo)); if (l.desconto != null) cel(6, l.desconto + '%'); cel(7, l.valor == null ? '-' : brl(l.valor), {bold:true});
+    if (l.venc) cel(8, isoParaBR(l.venc)); cel(9, STATUS[l.status]?.[0] || l.status);
+    y -= 15; pg.drawLine({start:{x:M,y:y+3}, end:{x:W-M,y:y+3}, thickness:.5, color:L});
+  }
+  if (y < M + 30) cab();
+  pg.drawRectangle({x:M, y:y-16, width:W-2*M, height:18, color:FUN});
+  T('Total', cols[0].x+4, y-11, {size:9, bold:true});
+  TR(brl(k.energia), cols[3].x+cols[3].w-4, y-11, {size:9, bold:true}); TR(brl(k.compras), cols[4].x+cols[4].w-4, y-11, {size:9, bold:true});
+  TR(brl(k.saldo), cols[5].x+cols[5].w-4, y-11, {size:9, bold:true}); TR(brl(k.valor), cols[7].x+cols[7].w-4, y-11, {size:9, bold:true});
+  return await doc.save();
+}
+async function emitirRelatorioCompras(cid, botao){
+  if (botao){ botao.disabled = true; botao.textContent = 'Gerando…'; }
+  try { const bytes = await relatorioComprasPdf(cid); if (!bytes) return;
+    await salvarArquivo(`Relatorio_Permuta_${semAcento(S.clientes[cid].nome).replace(/[^A-Za-z0-9]+/g,'_')}_${hojeISO()}.pdf`, new Blob([bytes], {type:'application/pdf'})); toast('Relatório gerado'); }
+  catch(e){ toast('Não consegui gerar o relatório: ' + (e.message||e), 'erro'); }
+  finally { if (botao){ botao.disabled = false; botao.innerHTML = `${ic('faturas')} Gerar relatório`; } }
+}
+const exigeCompras = cli => !!cli?.permuta?.abatimentoCompras && cli?.tipo === 'permuta';
 
 /* ===== Nova fatura ===== */
 function telaNova(v){
@@ -2191,9 +2414,10 @@ function desenharLote(){
         </div>
         <p class="muted small">Taxas lidas: ${esc(cm.taxasDetalhe||'nenhuma')}</p>
       </details>
+      ${exigeCompras(cli) ? `<label class="campo ${it.ajuste.compras>0?'':'obrig'}"><b>Valor usado na padaria no mês (R$) *</b><input data-k="compras" inputmode="decimal" placeholder="obrigatório para gerar a fatura" value="${it.ajuste.compras!=null?fmtN(it.ajuste.compras,2):''}"></label>${it.ajuste.compras>0?'':`<div class="alerta">${ic('alerta')} Informe o valor usado na padaria (notinhas do mês) para poder gerar a fatura.</div>`}` : ''}
       <div class="prev">${resumoCalc(c)}</div>
       <div class="acoes">${cli?.tipo==='sem_fatura' ? `<button class="btn" data-gerar="${it.id}">Registrar conta Cemig · ${brl(cm.total)}</button>`
-        : `<button class="btn" data-gerar="${it.id}" ${cli?'':'disabled'}>Gerar fatura${cli?` · ${brl(c?.valorAPagar)}`:''}</button>`}</div>
+        : `<button class="btn" data-gerar="${it.id}" ${cli && !(exigeCompras(cli) && !(it.ajuste.compras>0))?'':'disabled'}>Gerar fatura${cli?` · ${brl(c?.valorAPagar)}`:''}</button>`}</div>
     </div>`;
   }).join('') + (S.lote.filter(i=>i.estado==='pronto' && S.clientes[i.clienteId]).length > 1 ? `<button class="btn grande" id="gerarTodas">Gerar / registrar todas as prontas</button>` : '');
 
@@ -2201,7 +2425,7 @@ function desenharLote(){
   $$('[data-pdf]', el).forEach(b => b.onclick = () => baixarPdf(S.faturas[b.dataset.pdf]));
   $$('[data-gerar]', el).forEach(b => b.onclick = () => gerarItem(S.lote.find(i=>i.id===b.dataset.gerar), b));
   ligarManual(el);
-  const gt = $('#gerarTodas', el); if (gt) gt.onclick = async () => { gt.disabled = true; for (const it of S.lote.filter(i=>i.estado==='pronto' && S.clientes[i.clienteId])) await gerarItem(it); };
+  const gt = $('#gerarTodas', el); if (gt) gt.onclick = async () => { gt.disabled = true; for (const it of S.lote.filter(i=>i.estado==='pronto' && S.clientes[i.clienteId] && !(exigeCompras(S.clientes[i.clienteId]) && !(i.ajuste.compras>0)))) await gerarItem(it); };
   $$('[data-it]', el).forEach(card => {
     const it = S.lote.find(i=>i.id===card.dataset.it);
     $$('[data-k]', card).forEach(inp => {
@@ -2211,6 +2435,7 @@ function desenharLote(){
         if (k === 'cli'){ if (inp.value === '__novo'){ editarCliente(null, it); return; } it.clienteId = inp.value; desenharLote(); return; }
         if (k === 'venc'){ it.vencimento = inp.value; return; }
         const n = num(inp.value); if (n === null) delete it.ajuste[k]; else it.ajuste[k] = n;
+        if (k === 'compras'){ const okc = it.ajuste.compras > 0; inp.closest('.campo')?.classList.toggle('obrig', !okc); const bt0 = $('[data-gerar]', card); if (bt0) bt0.disabled = !okc; }
         $('.prev', card).innerHTML = resumoCalc(calcItem(it));
         const bt = $('[data-gerar]', card); if (bt && S.clientes[it.clienteId]) bt.textContent = `Gerar fatura · ${brl(calcItem(it)?.valorAPagar)}`;
       });
@@ -2218,6 +2443,7 @@ function desenharLote(){
   });
 }
 async function gerarItem(it, botao){
+  { const cli0 = S.clientes[it.clienteId]; if (exigeCompras(cli0) && !(Number(it.ajuste?.compras) > 0)){ toast(`${cli0.nome}: informe o valor usado na padaria para gerar a fatura.`, 'erro'); return; } }
   const cli = S.clientes[it.clienteId]; if (!cli) return;
   if (botao){ botao.disabled = true; botao.textContent = 'Gerando…'; }
   try {
@@ -2337,15 +2563,15 @@ function geraFaturaSeltec(f){
 function cartaoFatura(f){ const cli = S.clientes[f.clienteId]||{}; const c = f.calc||{}; return `
     <div class="card fat${f.resolvido?' resolvida':''}">
       ${f.resolvido?`<div class="faixa-resolvida">${ic('checkc')} Resolvido${f.resolvidoEm?' em '+new Date(f.resolvidoEm).toLocaleDateString('pt-BR'):''}: não precisa olhar mais</div>`:''}
-      <div class="lin"><div><b>${esc(cli.nome||'Cliente removido')}</b><small class="uc-linha">UC ${esc(cli.uc||f.cemig?.uc||'—')} · instalação ${esc(cli.instalacao||'—')}</small><small>${compLabel(f.competencia)} · ${c.tipo==='permuta'?'Permuta':c.tipo==='so_cemig'?'Só conta Cemig':'Venda'}${f.origem==='rotina'?' · automática':''}${c.tipo==='so_cemig'?'':` · vence ${isoParaBR(f.vencimento)}`}</small></div>
+      <div class="lin"><div><b>${esc(cli.nome||'Cliente removido')}</b><small class="uc-linha">UC ${esc(cli.uc||f.cemig?.uc||'—')} · instalação ${esc(cli.instalacao||'—')}</small><small><span class="ref-mes">ref. ${compCurta(f.competencia)}</span>${c.tipo==='permuta'?'Permuta':c.tipo==='so_cemig'?'Só conta Cemig':'Venda'}${f.origem==='rotina'?' · automática':''}${c.tipo==='so_cemig'?'':` · vence ${isoParaBR(f.vencimento)}`}</small></div>
       <div class="val">${c.faltaCompras?'<small>aguardando notinhas</small>':brl(c.valorAPagar)}${c.faltaCompras?'':chip(estaVencida(f)?'vencida':f.status)}</div></div>
       ${totalAbertoDe(cli) > 0 ? `<div class="alerta deve-mais">${ic('alerta')} Além das faturas, ${esc(cli.nome)} ainda deve <b>${brl(totalAbertoDe(cli))}</b> de ${valoresAbertosDe(cli).map(x=>esc(x.descricao||'valor em aberto')).join(', ')}.</div>` : ''}
       ${(f.descontosAplicados||[]).length && (f.ajuste?.desconto!=null || f.ajuste?.outrosDescontos || f.ajuste?.descontoCobranca || f.ajuste?.contaInteira!=null || f.ajuste?.compras) ? `<div class="mini desc-extra">${ic('check')} ${esc(f.descontosAplicados[f.descontosAplicados.length-1].descricao)}</div>`:''}
-      ${c.faltaCompras ? `<div class="mini neg">${ic('alerta')} Falta lançar as compras do mês (notinhas). Toque em "Lançar compras".</div>` : ''}
+      ${c.faltaCompras ? `<div class="alerta">${ic('alerta')} <b>Falta o valor usado na padaria.</b> Sem ele a fatura não pode ser enviada. Toque em "Lançar compras" e informe o valor das notinhas do mês.</div>` : ''}
       ${f.conferenciaGrok ? `<div class="mini ${f.conferenciaGrok.confere?'desc-extra':'neg'}">${ic(f.conferenciaGrok.confere?'checkc':'alerta')} ${f.conferenciaGrok.confere?'Confere com a fatura do Grok':`Fatura do Grok: ${brl(f.conferenciaGrok.valorGrok)}${f.conferenciaGrok.descontoGrok!=null?` (${fmtN(f.conferenciaGrok.descontoGrok,0)}%)`:''}, diferença de ${brl(f.conferenciaGrok.diferenca)}`}</div>`:''}
-      <div class="mini">${fmtN(c.kwh)} kWh compensados · conta Cemig ${brl(f.cemig?.total)} (vence ${isoParaBR(f.cemig?.vencimento)}, paga por ${esc(quemPagaCemig(f))}) ${c.tipo==='venda'?`· economia do cliente ${brl(c.economia)}`:c.tipo==='permuta'?`· utilizado ${brl(c.utilizado)} de ${c.base==='kwh'?fmtN(c.limite)+' kWh':brl(c.limite)}`:''}</div>
+      <div class="mini">${fmtN(c.kwh)} kWh compensados · conta Cemig ref. ${compCurta(f.competencia)}: ${brl(f.cemig?.total)} (vence ${isoParaBR(f.cemig?.vencimento)}, paga por ${esc(quemPagaCemig(f))}) ${c.tipo==='venda'?`· economia do cliente ${brl(c.economia)}`:c.tipo==='permuta'?`· utilizado ${brl(c.utilizado)} de ${c.base==='kwh'?fmtN(c.limite)+' kWh':brl(c.limite)}`:''}</div>
       <div class="acoes">
-        <button class="btn" data-pdf="${f.id}">${ic('baixar')} ${c.tipo==='so_cemig'?'Conta Cemig':'Baixar PDF'}</button>${c.tipo==='so_cemig'?'':linkWhats(f)+(temContaCemig(f)?`<button class="btn sec azul" data-pdfcem="${f.id}">${ic('olho')} Ver conta Cemig</button>`:'')}
+        <button class="btn" data-pdf="${f.id}" ${c.faltaCompras?'disabled title="Lance o valor usado na padaria antes"':''}>${ic('baixar')} ${c.tipo==='so_cemig'?'Conta Cemig':'Baixar PDF'}</button>${c.tipo==='so_cemig'||c.faltaCompras?'':linkWhats(f)+(temContaCemig(f)?`<button class="btn sec azul" data-pdfcem="${f.id}">${ic('olho')} Ver conta Cemig</button>`:'')}
         ${botaoRec(f)}${f.cemig?.total>0?botaoCem(f):''}
         ${c.tipo==='so_cemig' ? '' : `<select data-st="${f.id}">${['gerada','enviada','paga','cancelada'].map(k=>`<option value="${k}" ${k===f.status?'selected':''}>${STATUS[k][0]}</option>`).join('')}</select>`}
         ${c.tipo!=='so_cemig'?`<button class="btn sec" data-desc="${f.id}">${c.tipo==='permuta'?(c.usaCompras?'Lançar compras':'Ajustes'):'Desconto'}</button>`:''}
@@ -2761,10 +2987,11 @@ function lancarServico(c){
     fecharModal(); toast('Serviço lançado'); render(); };
 }
 function telaPermutas(v){
-  const ps = listaClientes().filter(c=>c.tipo==='permuta');
+  const ps = listaClientes().filter(c=>c.tipo==='permuta' && (!c.encerradaEm || pendenciasCliente(c).length));
   const grupos = {};
   for (const c of ps){ const k = (c.permuta?.grupo||'').trim().toLowerCase() || ('_'+c.id); (grupos[k] = grupos[k] || []).push(c); }
   v.innerHTML += `<div class="cab"><h1>Permutas</h1><button class="btn" id="novoIA">${ic('ia')} Nova permuta com IA</button></div>
+  ${avisoInativar()}
   <div class="dica">Cada permuta tem um limite por mês. O sistema soma o que a Seltec forneceu (energia compensada + taxas, e a conta Cemig se a Seltec pagar) e compara com o limite. O que passar vira cobrança, com o desconto combinado. UCs do mesmo grupo dividem um único limite.</div>
   ${Object.values(grupos).map(membros => {
     const c = membros[0], p = c.permuta||{}, kwh = p.base==='kwh', fmt = x => kwh ? fmtN(x)+' kWh' : brl(x);
@@ -2784,7 +3011,8 @@ function telaPermutas(v){
         ${linhas.map(l=>`<tr><td>${compCurta(l.m)}</td><td>${fmt(l.usado)}</td><td>${fmt(l.lim)}</td><td class="${l.saldo<0?'neg':'pos'}">${fmt(l.saldo)}</td><td>${brl(l.cobrar)}</td><td>${[...new Set(l.sts)].map(chip).join(' ')}</td></tr>`).join('')}
         </tbody><tfoot><tr><td>Total</td><td>${fmt(tot('usado'))}</td><td>${fmt(tot('lim'))}</td><td class="${tot('saldo')<0?'neg':'pos'}">${fmt(tot('saldo'))}</td><td>${brl(tot('cobrar'))}</td><td></td></tr></tfoot></table></div>`
       : '<p class="muted">Nenhum mês lançado ainda.</p>'}
-      ${blocoBanco(membros, fs)}${blocoServicos(membros, fs)}
+      ${membros.filter(m=>m.encerradaEm).map(m=>`<div class="alerta">${ic('alerta')} Contrato de ${esc(m.nome)} encerrado em ${isoParaBR(m.encerradaEm)}, mas ainda tem pendências: ${pendenciasCliente(m).map(esc).join('; ')}.</div>`).join('')}
+      ${blocoBanco(membros, fs)}${blocoServicos(membros, fs)}${blocoCompras(membros)}
       ${p.regraTexto?`<p class="small"><b>Acordo:</b> ${esc(p.regraTexto)}</p>`:''}
       ${p.formulaUso||p.formulaCobranca?`<p class="muted small">Regra própria${p.formulaUso?` · uso = <code>${esc(p.formulaUso)}</code>`:''}${p.formulaCobranca?` · cobrança = <code>${esc(p.formulaCobranca)}</code>`:''}</p>`:''}
       ${c.testeCadastro?`<p class="small ${c.testeCadastro.ok?'ok':'neg'}">${ic(c.testeCadastro.ok?'checkc':'alerta')} Teste do cadastro em ${new Date(c.testeCadastro.em).toLocaleDateString('pt-BR')}: ${c.testeCadastro.ok?'cálculos conferidos':'havia diferença nos cálculos'}</p>`:''}
@@ -2795,6 +3023,9 @@ function telaPermutas(v){
   $$('[data-enman]', v).forEach(b => b.onclick = () => editarEnergiaManual(S.clientes[b.dataset.enman]));
   $$('[data-totais]', v).forEach(b => b.onclick = () => ajustarTotaisPermuta(S.clientes[b.dataset.totais]));
   $$('[data-detperm]', v).forEach(b => b.onclick = () => detalhePermuta(b.dataset.detperm));
+  $$('[data-detcomp]', v).forEach(b => b.onclick = () => detalheCompras(b.dataset.detcomp));
+  $$('[data-relcomp]', v).forEach(b => b.onclick = () => emitirRelatorioCompras(b.dataset.relcomp, b));
+  ligarInativar(v);
   $$('[data-relperm]', v).forEach(b => b.onclick = () => emitirRelatorioPermuta(b.dataset.relperm, b));
   $$('[data-detkwh]', v).forEach(b => b.onclick = () => detalheKwh(b.dataset.detkwh));
   $$('[data-relkwh]', v).forEach(b => b.onclick = () => emitirRelatorioKwh(b.dataset.relkwh, b));
@@ -3067,7 +3298,9 @@ function editarCliente(c, itemLote){
   abrirModal(`<h3>${novo?'Novo cliente':esc(c.nome)}</h3>
   <form id="fCli" class="campos">
     <fieldset class="larg faixa-f"><legend>Faixa do cliente</legend><div class="seg">${FAIXAS.map(([k,t,d])=>`<label title="${esc(d)}"><input type="radio" name="tipo" value="${k}" ${faixaDe(c)===k?'checked':''}> ${t}</label>`).join('')}</div>
-      <label class="check"><input type="checkbox" name="encerrado" ${c.encerradaEm?'checked':''}> Contrato encerrado (sai das listas de vencimento)</label></fieldset>
+      <label class="check"><input type="checkbox" name="encerrado" ${c.encerradaEm?'checked':''}> Contrato encerrado (sai das listas de vencimento)</label>
+      <label class="check"><input type="checkbox" name="inativo" ${c.inativo?'checked':''}> Cliente inativo (some de todas as listas; desmarque para reativar)</label>
+      ${c.id && c.encerradaEm && !c.inativo ? (pendenciasCliente(c).length ? `<p class="small neg">Ainda tem pendências: ${pendenciasCliente(c).map(esc).join('; ')}.</p>` : '<p class="small">Sem pendências: pode inativar.</p>') : ''}</fieldset>
     <label class="campo larg">Nome<input name="nome" required value="${esc(c.nome)}"></label>
     <label class="campo">Nº da unidade consumidora (UC)<input name="uc" required value="${esc(c.uc)}" placeholder="12.808.148.018-48"></label>
     <label class="campo">Nº da instalação<input name="instalacao" value="${esc(c.instalacao||'')}"></label>
@@ -3126,7 +3359,7 @@ function editarCliente(c, itemLote){
     if (novo && S.clientes[id]){ toast('Já existe um cliente com essa UC.', 'erro'); return; }
     const dados = { ...(!novo ? c : {}), id, nome: g('nome').value.trim(), reembolsoJomar: reembolsoPeloPagador(g('pagadorCemig')?.value, g('reembolsoJomar').value), uc, instalacao: g('instalacao').value.trim(), endereco: g('endereco').value.trim(),
       whatsapp: g('whatsapp').value.trim(), geo: g('geo').value.trim(), pixChave: g('pixChave').value.trim(), pixNome: g('pixNome').value.trim(), usinaOrigem: g('usinaOrigem').value.trim(), titularCemig: g('titularCemig').value.trim(), pagadorCemig: g('pagadorCemig').value.trim(),
-      responsavel: g('responsavel').value.trim(), tipo: tipoSel()==='controle' ? 'venda' : tipoSel(), controleClientes: tipoSel()==='controle', encerradaEm: g('encerrado').checked ? (c.encerradaEm || hojeISO()) : null, desconto: num(g('desconto').value) ?? 30,
+      responsavel: g('responsavel').value.trim(), tipo: tipoSel()==='controle' ? 'venda' : tipoSel(), controleClientes: tipoSel()==='controle', encerradaEm: g('encerrado').checked ? (c.encerradaEm || hojeISO()) : null, inativo: g('inativo').checked, inativoEm: g('inativo').checked ? (c.inativoEm || new Date().toISOString()) : null, desconto: num(g('desconto').value) ?? 30,
       inicioContrato: g('inicioContrato').value, economiaAnterior: num(g('economiaAnterior').value) || 0, cobrarTaxas: g('cobrarTaxas').checked, repassarContaInteira: g('repassarContaInteira').checked,
       classe: c.classe || '', obs: g('obs').value.trim(), atualizadoEm: new Date().toISOString(),
       permuta: { ...(c.permuta||{}), contrapartida: g('p_contrapartida').value.trim(), base: g('p_base').value, limite: num(g('p_limite').value) || 0,
