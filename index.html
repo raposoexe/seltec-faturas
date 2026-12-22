@@ -255,6 +255,8 @@ body.sem-app header, body.sem-app .wrap{display:none}
 .kpi.kpi-btn:hover{border-color:#c9b9a8;background:#fffaf5}
 .detalhe-perm td,.detalhe-perm th{white-space:nowrap;font-variant-numeric:tabular-nums}
 .detalhe-perm tr.mut td{color:#5b5049}
+.abertos-card{border-left:3px solid #d9a21b}
+.alerta.deve-mais{margin:6px 0 2px;font-size:13px}
 </style>
 </head>
 <body>
@@ -1874,6 +1876,7 @@ function telaFaturas(v){
     <div class="filtros"><select id="fComp"><option value="">Todos os meses</option>${comps.map(c=>`<option value="${c}" ${c===S.compF?'selected':''}>${compLabel(c)}</option>`).join('')}</select>
     <select id="fSt"><option value="">Todos os status</option>${['gerada','enviada','paga','vencida','sem_cobranca','cancelada'].map(k=>`<option value="${k}" ${k===S.filtroStatus?'selected':''}>${STATUS[k][0]}</option>`).join('')}</select></div></div>
   <input id="fBusca" class="busca" placeholder="Buscar cliente, UC ou instalação" value="${esc(S.buscaF||'')}">
+  ${blocoValoresAbertos()}
   <div class="dica">Para enviar: toque em <b>Baixar PDF</b> e depois em <b>WhatsApp</b>. A mensagem já vai pronta com valor, vencimento e Pix; no WhatsApp, anexe o PDF baixado.</div>
   ${meses.length ? `<div class="dias-chips meses-chips">${meses.map(m => `<a href="#faturas" data-mesf="${m}" class="dia-chip"><b>${compCurta(m)}</b><span>${fs.filter(f=>f.competencia===m).length}</span></a>`).join('')}</div>` : ''}
   ${fs.length ? meses.map(m => { const doMes = fs.filter(f => f.competencia === m); const tot = r2(doMes.filter(f=>!f.calc?.faltaCompras).reduce((s,f)=>s+(f.calc?.valorAPagar||0),0));
@@ -1891,6 +1894,7 @@ function telaFaturas(v){
     toast(f.resolvido ? 'Voltou para acompanhar' : 'Marcada como resolvida'); render(); });
   ligarBotoesPagamento(v);
   $$('[data-desc]', v).forEach(b => b.onclick = () => aplicarDesconto(S.faturas[b.dataset.desc]));
+  ligarValoresAbertos(v);
   $$('[data-whats]', v).forEach(a => a.addEventListener('click', () => { const f = S.faturas[a.dataset.whats]; if (f.status==='gerada') setTimeout(()=>mudarStatus(f,'enviada'), 600); }));
 }
 /* ===== Fatura manual: conta Cemig preenchida à mão (foto, print ou sem arquivo) ===== */
@@ -1999,6 +2003,48 @@ function ligarManual(el){
       if (f && (it.cemig.codigoBarras || it.cemig.retida)) await gravarFatura({...f, cemigRetida: !!it.cemig.retida, cemigCodigoBarras: it.cemig.codigoBarras || ''});
     };
   });
+}
+
+/* ===== Valores em aberto fora das faturas (dívidas antigas, casos esporádicos) ===== */
+const valoresAbertosDe = c => (c?.valoresAbertos || []).filter(x => !x.pagoEm);
+const totalAbertoDe = c => r2(valoresAbertosDe(c).reduce((s,x)=>s+(Number(x.valor)||0),0));
+function blocoValoresAbertos(){
+  const lista = listaClientes().flatMap(c => (c.valoresAbertos||[]).map(x => ({c, x})));
+  const abertos = lista.filter(i => !i.x.pagoEm), pagos = lista.filter(i => i.x.pagoEm);
+  const tot = r2(abertos.reduce((s,i)=>s+(Number(i.x.valor)||0),0));
+  const linha = ({c, x}) => `<div class="venc-item ${x.pagoEm?'ok':''}"><span class="quem"><b>${esc(c.nome)}</b>${instLinha(c.id)}<small>${esc(x.descricao||'Valor em aberto')}${x.valorOriginal && Number(x.valorOriginal)!==Number(x.valor)?` · era ${brl(x.valorOriginal)}${x.desconto?`, com ${fmtN(x.desconto)}% de desconto`:''}`:''}${x.pagoEm?` · recebido em ${isoParaBR(x.pagoEm.slice(0,10))}`:''}</small></span>
+    <span class="v">${brl(x.valor)}</span><span class="acoes" style="margin:0">${x.pagoEm ? `<button class="mini-btn" data-abdesf="${c.id}|${x.id}">Desfazer</button>` : `<button class="mini-btn ok" data-abpg="${c.id}|${x.id}">${ic('check')} Recebido</button>`}<button class="mini-btn" data-abed="${c.id}|${x.id}" aria-label="Editar">${ic('editar')}</button><button class="mini-btn" data-abdel="${c.id}|${x.id}" aria-label="Apagar">${ic('lixo')}</button></span></div>`;
+  return `<section class="card abertos-card"><div class="lin"><h2 style="margin:0">Outros valores a receber <span class="n">${abertos.length}</span></h2><button class="btn sec mini" id="abNovo">${ic('mais')} Lançar valor em aberto</button></div>
+    <p class="muted small">Dívidas antigas e casos esporádicos que não viram fatura. ${abertos.length?`Total em aberto: <b>${brl(tot)}</b>.`:''}</p>
+    ${abertos.map(linha).join('') || '<p class="muted small">Nenhum valor em aberto fora das faturas.</p>'}
+    ${pagos.length ? `<details><summary>Já recebidos · ${pagos.length}</summary>${pagos.map(linha).join('')}</details>` : ''}</section>`;
+}
+function editarValorAberto(cid, xid){
+  const c0 = cid ? S.clientes[cid] : null, x = c0 && xid ? (c0.valoresAbertos||[]).find(i => i.id === xid) : null;
+  abrirModal(`<h3>${x?'Editar':'Lançar'} valor em aberto</h3><p class="small">Para um valor que o cliente deve e que não vai virar fatura (ex.: dívida de meses anteriores).</p>
+    <label class="campo">Cliente<select id="abC" ${x?'disabled':''}>${listaClientes().map(c=>`<option value="${c.id}" ${c.id===cid?'selected':''}>${esc(c.nome)}</option>`).join('')}</select></label>
+    <label class="campo">Descrição<input id="abD" value="${esc(x?.descricao||'')}" placeholder="ex.: valores anteriores ainda não pagos"></label>
+    <div class="campos"><label class="campo">Valor original (R$)<input id="abO" inputmode="decimal" value="${x?.valorOriginal!=null?fmtN(x.valorOriginal,2):''}"></label>
+      <label class="campo">Desconto (%)<input id="abP" inputmode="decimal" value="${x?.desconto!=null?fmtN(x.desconto):''}"></label>
+      <label class="campo">Valor a receber (R$)<input id="abV" inputmode="decimal" value="${x?fmtN(x.valor,2):''}"></label></div>
+    <div class="acoes"><button class="btn sec" id="abX">Cancelar</button><button class="btn" id="abS">Salvar</button></div>`);
+  const calc = () => { const o = num($('#abO').value), p = num($('#abP').value); if (o != null) $('#abV').value = fmtN(r2(o * (1 - (p||0)/100)), 2); };
+  $('#abO').oninput = calc; $('#abP').oninput = calc;
+  $('#abX').onclick = fecharModal;
+  $('#abS').onclick = async () => { const c = S.clientes[$('#abC').value]; const valor = num($('#abV').value);
+    if (!c) return toast('Escolha o cliente', 'erro'); if (!(valor > 0)) return toast('Informe o valor a receber', 'erro');
+    const item = {...(x||{id: 'v' + Date.now().toString(36), criadoEm: new Date().toISOString()}), descricao: $('#abD').value.trim(), valorOriginal: num($('#abO').value), desconto: num($('#abP').value), valor};
+    const lista = (c.valoresAbertos||[]).filter(i => i.id !== item.id).concat(item);
+    await gravarCliente({...c, valoresAbertos: lista, atualizadoEm: new Date().toISOString()}); fecharModal(); toast('Valor em aberto salvo'); render(); };
+}
+function ligarValoresAbertos(v){
+  const ach = s => { const [cid, xid] = s.split('|'); return [S.clientes[cid], xid]; };
+  const mudar = async (c, xid, fn) => { const lista = (c.valoresAbertos||[]).map(i => i.id === xid ? fn(i) : i).filter(Boolean); await gravarCliente({...c, valoresAbertos: lista, atualizadoEm: new Date().toISOString()}); render(); };
+  const n = $('#abNovo', v); if (n) n.onclick = () => editarValorAberto(null, null);
+  $$('[data-abpg]', v).forEach(b => b.onclick = () => { const [c, xid] = ach(b.dataset.abpg); mudar(c, xid, i => ({...i, pagoEm: new Date().toISOString()})).then(() => toast('Marcado como recebido')); });
+  $$('[data-abdesf]', v).forEach(b => b.onclick = () => { const [c, xid] = ach(b.dataset.abdesf); mudar(c, xid, i => ({...i, pagoEm: null})); });
+  $$('[data-abed]', v).forEach(b => b.onclick = () => { const [c, xid] = ach(b.dataset.abed); editarValorAberto(c.id, xid); });
+  $$('[data-abdel]', v).forEach(b => b.onclick = async () => { const [c, xid] = ach(b.dataset.abdel); if (await confirmar('Apagar este valor em aberto?', 'Apagar')) mudar(c, xid, () => null); });
 }
 
 /* ===== Nova fatura ===== */
@@ -2292,6 +2338,7 @@ function cartaoFatura(f){ const cli = S.clientes[f.clienteId]||{}; const c = f.c
       ${f.resolvido?`<div class="faixa-resolvida">${ic('checkc')} Resolvido${f.resolvidoEm?' em '+new Date(f.resolvidoEm).toLocaleDateString('pt-BR'):''}: não precisa olhar mais</div>`:''}
       <div class="lin"><div><b>${esc(cli.nome||'Cliente removido')}</b><small class="uc-linha">UC ${esc(cli.uc||f.cemig?.uc||'—')} · instalação ${esc(cli.instalacao||'—')}</small><small>${compLabel(f.competencia)} · ${c.tipo==='permuta'?'Permuta':c.tipo==='so_cemig'?'Só conta Cemig':'Venda'}${f.origem==='rotina'?' · automática':''}${c.tipo==='so_cemig'?'':` · vence ${isoParaBR(f.vencimento)}`}</small></div>
       <div class="val">${c.faltaCompras?'<small>aguardando notinhas</small>':brl(c.valorAPagar)}${c.faltaCompras?'':chip(estaVencida(f)?'vencida':f.status)}</div></div>
+      ${totalAbertoDe(cli) > 0 ? `<div class="alerta deve-mais">${ic('alerta')} Além das faturas, ${esc(cli.nome)} ainda deve <b>${brl(totalAbertoDe(cli))}</b> de ${valoresAbertosDe(cli).map(x=>esc(x.descricao||'valor em aberto')).join(', ')}.</div>` : ''}
       ${(f.descontosAplicados||[]).length && (f.ajuste?.desconto!=null || f.ajuste?.outrosDescontos || f.ajuste?.descontoCobranca || f.ajuste?.contaInteira!=null || f.ajuste?.compras) ? `<div class="mini desc-extra">${ic('check')} ${esc(f.descontosAplicados[f.descontosAplicados.length-1].descricao)}</div>`:''}
       ${c.faltaCompras ? `<div class="mini neg">${ic('alerta')} Falta lançar as compras do mês (notinhas). Toque em "Lançar compras".</div>` : ''}
       ${f.conferenciaGrok ? `<div class="mini ${f.conferenciaGrok.confere?'desc-extra':'neg'}">${ic(f.conferenciaGrok.confere?'checkc':'alerta')} ${f.conferenciaGrok.confere?'Confere com a fatura do Grok':`Fatura do Grok: ${brl(f.conferenciaGrok.valorGrok)}${f.conferenciaGrok.descontoGrok!=null?` (${fmtN(f.conferenciaGrok.descontoGrok,0)}%)`:''}, diferença de ${brl(f.conferenciaGrok.diferenca)}`}</div>`:''}
