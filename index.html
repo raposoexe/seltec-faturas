@@ -491,11 +491,12 @@ function calcPermuta(cli, cemig, ajuste = {}, anteriores = [], usadoGrupo = 0){
     const ant = anteriores.filter(f => (f.competencia||'') >= ini && (f.competencia||'') < (cemig.competencia||'9999'))
       .sort((a,b) => (a.competencia||'').localeCompare(b.competencia||''));
     let saldo = Number(p.saldoInicialKwh) || 0;
-    for (const f of ant){ saldo += limite - (f.calc?.usoMedida || 0); if (saldo < 0) saldo = 0; }
+    for (const f of ant){ saldo += limite - (f.calc?.usoMedida || 0); if (saldo < 0 && !p.bancoNegativo) saldo = 0; }
     const saldoAntes = r2(saldo);
     saldo = r2(saldo + limite - usoMedida);
-    const excKwh = Math.max(0, -saldo);
-    saldoAcum = Math.max(0, saldo);
+    // bancoNegativo (Thiago/Elvis): o que passa vira dívida em kWh e segue para os próximos meses, sem cobrar
+    const excKwh = p.bancoNegativo ? 0 : Math.max(0, -saldo);
+    saldoAcum = p.bancoNegativo ? saldo : Math.max(0, saldo);
     excedente = r2(excKwh * tarifa * (1 - desc));
     valorAPagar = p.semCobranca ? 0 : r2(excedente * (1 - descExc));
     banco = { saldoAntes, movimento: r2(limite - usoMedida), saldoDepois: saldoAcum, excKwh: r2(excKwh) };
@@ -2449,11 +2450,105 @@ function aplicarDesconto(f){
 
 /* ===== Permutas ===== */
 // Banco de kWh (Lula, Thiago/Elvis): saldo guardado depois da última conta lançada
+/* ===== Controle de kWh das permutas com banco (Thiago/Elvis, Lula) ===== */
+function controleKwhDe(c){
+  const p = c.permuta || {}; if (p.apuracao !== 'banco') return null;
+  const lim = Number(p.limite)||0, neg = !!p.bancoNegativo;
+  const hist = (p.historicoKwh || []).map(h => ({periodo: h.periodo, venc: h.venc, valorFatura: Number(h.valorFatura)||0, kwh: Number(h.kwh)||0, origem:'planilha'}));
+  const ini = p.bancoInicio || '';
+  const plat = faturasDoCliente(c.id).filter(f => (f.competencia||'') >= ini && f.status !== 'cancelada')
+    .sort((a,b) => (a.competencia||'').localeCompare(b.competencia||''))
+    .map(f => ({periodo: f.cemig?.leituraAnterior && f.cemig?.leituraAtual ? `${f.cemig.leituraAnterior} a ${f.cemig.leituraAtual}` : compLabel(f.competencia), comp: f.competencia, venc: f.cemig?.vencimento || f.vencimento,
+      valorFatura: Number(f.cemig?.total)||0, kwh: Number(f.calc?.usoMedida ?? f.cemig?.kwhCompensado) || 0, origem:'conta', faturaId: f.id}));
+  const linhas = [...hist, ...plat];
+  let saldo = hist.length ? 0 : (Number(p.saldoInicialKwh)||0);
+  for (const l of linhas){ l.dif = r2(l.kwh - lim); saldo = r2(saldo + lim - l.kwh); if (!neg && saldo < 0) saldo = 0; l.saldo = saldo; }
+  const n = linhas.length, tot = r2(linhas.reduce((s,l)=>s+l.kwh,0));
+  return {c, p, lim, neg, linhas, saldo, n, totalKwh: tot, permitido: r2(lim * n), media: n ? r2(tot / n) : 0,
+    acima: linhas.filter(l => l.kwh > lim).length, ult: linhas[n-1] || null,
+    ult3: n ? r2(linhas.slice(-3).reduce((s,l)=>s+l.kwh,0) / Math.min(3, n)) : 0, inicial: hist.length ? null : (Number(p.saldoInicialKwh)||0)};
+}
+const kwhTxt = v => `${fmtN(Math.abs(v))} kWh`;
 function blocoBanco(membros, fs){
-  const p = membros[0].permuta || {}; if (p.apuracao !== 'banco') return '';
-  const ult = fs.filter(f => f.calc?.banco).sort((a,b)=>(b.competencia||'').localeCompare(a.competencia||''))[0];
-  const saldo = ult ? ult.calc.banco.saldoDepois : (Number(p.saldoInicialKwh)||0);
-  return `<div class="credito-box"><span>Créditos de kWh guardados</span><b>${fmtN(saldo)} kWh</b><small>${ult?`depois da conta de ${compCurta(ult.competencia)}`:`saldo inicial${p.bancoInicio?' em '+compCurta(p.bancoInicio):''}`} · todo mês entram ${fmtN(Number(p.limite)||0)} kWh</small></div>`;
+  const c = membros[0]; const k = controleKwhDe(c); if (!k) return '';
+  const situ = k.saldo >= 0 ? ['Sobrando', 'pos', 'crédito de kWh a favor dele'] : ['Devendo', 'neg', 'passou do limite; ainda não cobramos'];
+  return `<div class="kpis totais-perm">
+      <button class="kpi kpi-btn ${k.saldo<0?'alerta-kpi':''}" data-detkwh="${c.id}"><small>Saldo de kWh</small><b class="${situ[1]}">${situ[0]} ${kwhTxt(k.saldo)}</b><span>${situ[2]} · ver mês a mês</span></button>
+      <button class="kpi kpi-btn" data-detkwh="${c.id}"><small>Média de consumo</small><b>${fmtN(k.media)} kWh/mês</b><span>últimos 3 meses: ${fmtN(k.ult3)} kWh · limite ${fmtN(k.lim)}</span></button>
+      <button class="kpi kpi-btn" data-detkwh="${c.id}"><small>Consumido x permitido</small><b>${fmtN(k.totalKwh)} / ${fmtN(k.permitido)}</b><span>kWh em ${k.n} ${k.n===1?'mês':'meses'}</span></button>
+      <button class="kpi kpi-btn ${k.acima > k.n/2 ? 'alerta-kpi':''}" data-detkwh="${c.id}"><small>Meses acima de ${fmtN(k.lim)} kWh</small><b>${k.acima} de ${k.n}</b><span>${k.ult?`último: ${fmtN(k.ult.kwh)} kWh (${k.ult.dif>0?'passou '+fmtN(k.ult.dif):'sobrou '+fmtN(-k.ult.dif)})`:'sem meses ainda'}</span></button>
+    </div>
+    ${k.media > k.lim ? `<div class="alerta">${ic('alerta')} A média de consumo (${fmtN(k.media)} kWh) está acima do limite de ${fmtN(k.lim)} kWh. Se continuar assim, é hora de começar a cobrar o excedente.</div>` : ''}
+    <div class="acoes" style="margin:6px 0 0"><button class="btn sec" data-detkwh="${c.id}">${ic('faturas')} Ver mês a mês</button><button class="btn sec" data-relkwh="${c.id}">${ic('faturas')} Gerar relatório</button></div>`;
+}
+function detalheKwh(cid){
+  const k = controleKwhDe(S.clientes[cid]); if (!k) return;
+  abrirModal(`<h3>${esc(k.c.nome)}: controle de kWh</h3>
+    <p class="small">Limite de ${fmtN(k.lim)} kWh por mês. O que passa ou sobra vai somando para os meses seguintes${k.neg?' (a sobra vira crédito e o que passa vira dívida em kWh)':' (a sobra fica guardada; o que passa sai da sobra)'}.</p>
+    <div class="tabwrap"><table class="tab detalhe-perm"><thead><tr><th>Período</th><th>Valor da conta</th><th>Vencimento</th><th>kWh gasto</th><th>Passou (+) / sobrou (−)</th><th>Saldo acumulado</th></tr></thead><tbody>
+    ${k.linhas.map(l => `<tr class="${l.origem==='planilha'?'mut':''}"><td>${esc(l.periodo)}</td><td>${l.valorFatura?brl(l.valorFatura):''}</td><td>${l.venc?isoParaBR(l.venc):''}</td><td>${fmtN(l.kwh)}</td>
+      <td class="${l.dif>0?'neg':'pos'}">${l.dif>0?'+':''}${fmtN(l.dif)}</td><td class="${l.saldo<0?'neg':'pos'}"><b>${l.saldo<0?'devendo':'sobrando'} ${kwhTxt(l.saldo)}</b></td></tr>`).join('')}
+    </tbody><tfoot><tr><td>Total (${k.n} meses)</td><td>${brl(r2(k.linhas.reduce((s,l)=>s+l.valorFatura,0)))}</td><td></td><td>${fmtN(k.totalKwh)}</td><td class="${k.totalKwh>k.permitido?'neg':'pos'}">${k.totalKwh-k.permitido>0?'+':''}${fmtN(r2(k.totalKwh-k.permitido))}</td><td class="${k.saldo<0?'neg':'pos'}"><b>${k.saldo<0?'devendo':'sobrando'} ${kwhTxt(k.saldo)}</b></td></tr></tfoot></table></div>
+    <p class="muted small">Média ${fmtN(k.media)} kWh/mês · últimos 3 meses ${fmtN(k.ult3)} kWh/mês · ${k.acima} de ${k.n} meses acima do limite.</p>
+    <div class="acoes"><button class="btn sec" id="dkR">${ic('faturas')} Gerar relatório</button><button class="btn" id="dkF">Fechar</button></div>`);
+  $('#modal .card')?.classList.add('larga');
+  $('#dkF').onclick = fecharModal; $('#dkR').onclick = e => emitirRelatorioKwh(cid, e.currentTarget);
+}
+async function relatorioKwhPdf(cid){
+  const k = controleKwhDe(S.clientes[cid]); if (!k) return null;
+  const {PDFDocument, StandardFonts, rgb} = PDFLib, doc = await PDFDocument.create();
+  const F = await doc.embedFont(StandardFonts.Helvetica), B = await doc.embedFont(StandardFonts.HelveticaBold);
+  const K = rgb(.11,.1,.09), G = rgb(.4,.37,.35), L = rgb(.87,.84,.8), C1 = rgb(.76,.25,.05), VD = rgb(.25,.5,.15), VM = rgb(.72,.15,.1), FUN = rgb(.98,.96,.93);
+  const limpa = t => String(t ?? '').replace(/[−–—]/g,'-').replace(/[^\x00-\xFF]/g,'');
+  const W = 595.28, H = 841.89, M = 36; let pg, y, folha = 0;
+  const T = (t, x, yy, o={}) => pg.drawText(limpa(t), {x, y: yy, size: o.size||9, font: o.bold?B:F, color: o.color||K});
+  const TR = (t, x, yy, o={}) => T(t, x - (o.bold?B:F).widthOfTextAtSize(limpa(t), o.size||9), yy, o);
+  let logo = null; try { const lb = await bytesLogo(); logo = await doc.embedPng(lb).catch(() => doc.embedJpg(lb)); } catch(e){}
+  const emitido = new Date().toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'});
+  const cols = [{w:150, t:'Período', a:'l'}, {w:70, t:'Valor da conta'}, {w:68, t:'Vencimento', a:'c'}, {w:52, t:'kWh gasto'}, {w:82, t:'Passou / sobrou'}, {w:101, t:'Saldo acumulado'}];
+  let xx = M; cols.forEach(c => { c.x = xx; xx += c.w; });
+  const cab = () => { pg = doc.addPage([W, H]); folha++; y = H - M;
+    if (logo){ const s = 32 / logo.height; pg.drawImage(logo, {x:M, y:y-32, width: logo.width*s, height:32}); }
+    TR(`Emitido em ${emitido}`, W-M, y-10, {size:8, color:G}); TR(`Folha ${folha}`, W-M, y-22, {size:8, color:G});
+    y -= 46; T(`Controle de kWh da permuta · ${k.c.nome}`, M, y, {size:14, bold:true, color:C1}); y -= 14;
+    T(`${S.cfg.empresa || 'Seltec'} · UC ${k.c.uc||'-'} · limite de ${fmtN(k.lim)} kWh por mês${k.p.contrapartida?' · '+k.p.contrapartida:''}`, M, y, {size:8.5, color:G});
+    y -= 8; pg.drawLine({start:{x:M,y}, end:{x:W-M,y}, thickness:1.2, color:C1}); y -= 12; };
+  const cabTab = () => { pg.drawRectangle({x:M, y:y-16, width:W-2*M, height:18, color:FUN});
+    cols.forEach(c => c.a==='l' ? T(c.t, c.x+4, y-11, {size:8, bold:true, color:G}) : c.a==='c' ? T(c.t, c.x+(c.w-B.widthOfTextAtSize(c.t,8))/2, y-11, {size:8, bold:true, color:G}) : TR(c.t, c.x+c.w-4, y-11, {size:8, bold:true, color:G}));
+    y -= 20; };
+  cab();
+  const caixas = [['Saldo de kWh', `${k.saldo<0?'Devendo':'Sobrando'} ${kwhTxt(k.saldo)}`, k.saldo<0?VM:VD], ['Média de consumo', `${fmtN(k.media)} kWh/mês`, K], ['Consumido x permitido', `${fmtN(k.totalKwh)} / ${fmtN(k.permitido)}`, K], ['Meses acima do limite', `${k.acima} de ${k.n}`, K]];
+  const cw = (W - 2*M - 3*8) / 4;
+  caixas.forEach(([t, v, cor], i) => { const x = M + i*(cw+8); pg.drawRectangle({x, y:y-42, width:cw, height:42, borderColor:L, borderWidth:1, color:rgb(1,1,1)});
+    T(t, x+8, y-13, {size:8, color:G}); T(v, x+8, y-31, {size:11, bold:true, color:cor}); });
+  y -= 54;
+  T(`Todo mês ele tem ${fmtN(k.lim)} kWh. O que passa ou sobra vai somando para os meses seguintes. Últimos 3 meses: média de ${fmtN(k.ult3)} kWh.`, M, y, {size:8, color:G}); y -= 14;
+  cabTab();
+  for (const l of k.linhas){
+    if (y < M + 40){ cab(); cabTab(); }
+    T(l.periodo, cols[0].x+4, y-9, {size:8.5});
+    if (l.valorFatura) TR(brl(l.valorFatura), cols[1].x+cols[1].w-4, y-9, {size:8.5});
+    if (l.venc){ const d = isoParaBR(l.venc); T(d, cols[2].x+(cols[2].w-F.widthOfTextAtSize(d,8.5))/2, y-9, {size:8.5}); }
+    TR(fmtN(l.kwh), cols[3].x+cols[3].w-4, y-9, {size:8.5});
+    TR(`${l.dif>0?'passou ':'sobrou '}${fmtN(Math.abs(l.dif))}`, cols[4].x+cols[4].w-4, y-9, {size:8.5, color: l.dif>0?VM:VD});
+    TR(`${l.saldo<0?'devendo':'sobrando'} ${kwhTxt(l.saldo)}`, cols[5].x+cols[5].w-4, y-9, {size:8.5, bold:true, color: l.saldo<0?VM:VD});
+    y -= 15; pg.drawLine({start:{x:M,y:y+3}, end:{x:W-M,y:y+3}, thickness:.5, color:L});
+  }
+  if (y < M + 30) cab();
+  pg.drawRectangle({x:M, y:y-16, width:W-2*M, height:18, color:FUN});
+  T(`Total (${k.n} meses)`, cols[0].x+4, y-11, {size:9, bold:true});
+  TR(brl(r2(k.linhas.reduce((s,l)=>s+l.valorFatura,0))), cols[1].x+cols[1].w-4, y-11, {size:9, bold:true});
+  TR(fmtN(k.totalKwh), cols[3].x+cols[3].w-4, y-11, {size:9, bold:true});
+  TR(`${k.saldo<0?'devendo':'sobrando'} ${kwhTxt(k.saldo)}`, cols[5].x+cols[5].w-4, y-11, {size:9, bold:true, color: k.saldo<0?VM:VD});
+  return await doc.save();
+}
+async function emitirRelatorioKwh(cid, botao){
+  if (botao){ botao.disabled = true; botao.textContent = 'Gerando…'; }
+  try { const bytes = await relatorioKwhPdf(cid); if (!bytes) return;
+    const nome = semAcento(S.clientes[cid].nome).replace(/[^A-Za-z0-9]+/g,'_');
+    await salvarArquivo(`Relatorio_kWh_${nome}_${hojeISO()}.pdf`, new Blob([bytes], {type:'application/pdf'})); toast('Relatório gerado'); }
+  catch(e){ toast('Não consegui gerar o relatório: ' + (e.message||e), 'erro'); }
+  finally { if (botao){ botao.disabled = false; botao.innerHTML = `${ic('faturas')} Gerar relatório`; } }
 }
 // Crédito em serviços (Aristeu): energia fornecida pela Seltec vira crédito; cada serviço prestado abate
 function creditoServicosDe(membros, fs){
@@ -2699,6 +2794,8 @@ function telaPermutas(v){
   $$('[data-totais]', v).forEach(b => b.onclick = () => ajustarTotaisPermuta(S.clientes[b.dataset.totais]));
   $$('[data-detperm]', v).forEach(b => b.onclick = () => detalhePermuta(b.dataset.detperm));
   $$('[data-relperm]', v).forEach(b => b.onclick = () => emitirRelatorioPermuta(b.dataset.relperm, b));
+  $$('[data-detkwh]', v).forEach(b => b.onclick = () => detalheKwh(b.dataset.detkwh));
+  $$('[data-relkwh]', v).forEach(b => b.onclick = () => emitirRelatorioKwh(b.dataset.relkwh, b));
   $$('[data-enedit]', v).forEach(b => b.onclick = () => { const [id, ...k] = b.dataset.enedit.split('|'); editarEnergiaManual(S.clientes[id], k.join('|')); });
   $$('[data-servedit]', v).forEach(b => b.onclick = () => { const [id, i] = b.dataset.servedit.split('|'); editarServico(S.clientes[id], +i); });
   $$('[data-servdel]', v).forEach(b => b.onclick = async () => { const [id, i] = b.dataset.servdel.split('|'); const c = S.clientes[id];
@@ -3030,7 +3127,7 @@ function editarCliente(c, itemLote){
       responsavel: g('responsavel').value.trim(), tipo: tipoSel()==='controle' ? 'venda' : tipoSel(), controleClientes: tipoSel()==='controle', encerradaEm: g('encerrado').checked ? (c.encerradaEm || hojeISO()) : null, desconto: num(g('desconto').value) ?? 30,
       inicioContrato: g('inicioContrato').value, economiaAnterior: num(g('economiaAnterior').value) || 0, cobrarTaxas: g('cobrarTaxas').checked, repassarContaInteira: g('repassarContaInteira').checked,
       classe: c.classe || '', obs: g('obs').value.trim(), atualizadoEm: new Date().toISOString(),
-      permuta: { contrapartida: g('p_contrapartida').value.trim(), base: g('p_base').value, limite: num(g('p_limite').value) || 0,
+      permuta: { ...(c.permuta||{}), contrapartida: g('p_contrapartida').value.trim(), base: g('p_base').value, limite: num(g('p_limite').value) || 0,
         valoracao: g('p_valoracao').value, apuracao: g('p_apuracao').value, saldoInicialKwh: num(g('p_saldoInicialKwh').value) || 0, bancoInicio: g('p_bancoInicio').value.trim(), descontoExcedente: num(g('p_descontoExcedente').value) || 0,
         incluirTaxas: g('p_incluirTaxas').checked, incluirContaCemig: g('p_incluirContaCemig').checked,
         grupo: g('p_grupo').value.trim(), semCobranca: g('p_semCobranca').checked,
